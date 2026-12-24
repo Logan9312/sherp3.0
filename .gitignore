@@ -1,0 +1,7 @@
+/bin/
+.blood/
+/sqlite/sqlite3.[ch]
+bot_config.toml
+sherp-service-account-key.json
+db/
+.env

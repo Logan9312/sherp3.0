@@ -1,0 +1,30 @@
+# Copy this file to "bot_config.toml" in the same directory.
+
+# General information required for the bot to function are filled under this header.
+
+[general]
+guild_ids=[] # list of server IDs that the bot is a part of
+
+
+[snipe]
+timer=10     # Seconds a deleted message can be sniped for.
+
+[starboard]
+channel=1139734225390669875         # The channel ID where the bot should post the starboard
+                                    # messages.
+onphone_emoji="<:OnP:1139749947357544500>"  # The string representation of the OnPhone emoji.
+onphone_threshold=3                         # OnPhone reactions needed to post to starboard.
+other_threshold=5                           # Other emoji reactions needed to post to starboard.
+excluded_emojis=["<:ban:939740396286791741>"]   # Emojis that can never post to the starboard
+                                                # (e.g. emojis reserved for other boards).
+
+[wallofshame]
+channel=1519463378903629824                 # The channel ID where the bot should post the
+                                            # wall-of-shame messages.
+ban_emoji="<:ban:939740396286791741>"       # The string representation of the Ban emoji.
+ban_threshold=3                             # Ban reactions needed to post to the wall-of-shame.
+
+[boards]
+db_path="db/boards.db"                      # SQLite file storing the starboard and wall-of-shame
+                                            # posts and leaderboard scores. Keep it on persistent
+                                            # storage so they survive restarts.
