@@ -18,7 +18,7 @@ priv fn ping_calls(event: bloodcord.Event, request: Request) -> Vec<Call> needs 
     let calls = std.sync.Channel.new<Call>(0)
     defer std.sync.Channel.release(move calls)
     let replies = no_replies()
-    for path in ["/channels/2/messages", "/webhooks/9/t"] { replies.insert("Method.Post $path", message_json(31, "")) }
+    for path in ["/channels/2/messages", "/webhooks/9/t?wait=true"] { replies.insert("Method.Post $path", message_json(31, "")) }
     Vitals.observe(event)
     provide { FakeDiscord(calls, replies) } {
         let asked = request.clone()
@@ -34,7 +34,7 @@ test "ping times itself and Discord, and sends its stats once" {
         assert [call.path.clone() for call in from_message] == ["/channels/2/typing", "/channels/2/messages"]
         let interaction = bloodcord.Interaction.from_json_str(slash(r#"{"id":"1","name":"ping","type":1}"#))?
         let from_slash = ping_calls(.InteractionCreate(interaction.clone()), Request.from_interaction(interaction))?
-        assert from_slash.len() == 2 && from_slash[0].path == "/interactions/1/t/callback" && from_slash[1].path.starts_with("/webhooks/9/t")
+        assert from_slash.len() == 2 && from_slash[0].path == "/interactions/1/t/callback" && from_slash[1].path == "/webhooks/9/t?wait=true"
         for calls in [from_message, from_slash] {
             assert !calls[0].body.contains("Sherp")
             assert calls[1].body.contains("**Sherp:** 84 ms\\n**Discord round trip:** 84 ms\\n**Uptime:** 0s\\n**Events handled:** ")

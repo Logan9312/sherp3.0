@@ -100,6 +100,16 @@ test "a message command gets its reply" {
     }
 }
 
+test "messages with a forward or a picture without alt text still reach the bot" {
+    let forwarded = r#","message_snapshots":[{"message":{"type":0,"content":"look","mentions":[],"attachments":[],"embeds":[],"timestamp":"2026-01-01T00:00:00Z","edited_timestamp":null,"flags":0,"components":[]}}]"#
+    let pictured = message_json(21, "?hello").replace(r#""embeds":[]"#, r#""embeds":[{"thumbnail":{"url":"a","description":null}}]"#)
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, PostsInMemory } {
+        for json in [message_json(20, "?hello", forwarded), pictured] {
+            assert play([("MESSAGE_CREATE", json.clone())], no_replies())?.len() == 1
+        }
+    }
+}
+
 test "slash commands answer the interaction" {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, PostsInMemory } {
         for (data, body) in [

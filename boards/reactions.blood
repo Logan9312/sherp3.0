@@ -141,7 +141,9 @@ priv fn Board.publish(x: Board, guild: bloodcord.GuildId, source: bloodcord.Mess
             return bloodcord.delete_message(post.channel, post.id)?
         },
     }
-    bloodcord.add_my_message_reaction(post.channel, post.id, emoji.route())?
+    if (try bloodcord.add_my_message_reaction(post.channel, post.id, emoji.route())) is .Err(err) {
+        std.Log.warn("posted to the ${x.label} but couldn't react to it, so check that Sherp has Add Reactions and Read Message History there: $err")
+    }
 }
 
 priv fn Board.update_post(x: Board, post: Post, source: bloodcord.Message) needs { BoardNeeds } fails { bloodcord.ApiError } {
