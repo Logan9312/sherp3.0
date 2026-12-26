@@ -49,7 +49,7 @@ pub fn Request.send(mut x: Request, message: bloodcord.MessageCreate, files: Vec
 
 priv fn follow_up(interaction: bloodcord.Interaction, message: bloodcord.MessageCreate, files: Vec<bloodcord.Upload>) needs { bloodcord.Rest } fails { bloodcord.ApiError } {
     let body = bloodcord.WebhookMessageCreate { content: message.content.clone(), embeds: message.embeds.clone(), flags: message.flags }
-    let _ = bloodcord.execute_webhook(bloodcord.WebhookId { value: interaction.application_id.value }, interaction.token, body, bloodcord.ExecuteWebhookQuery {}, files)?
+    let _ = interaction.create_followup(body, files)?
 }
 
 pub fn Request.send_privately(mut x: Request, message: bloodcord.MessageCreate) needs { bloodcord.Rest } fails { bloodcord.ApiError } {

@@ -34,7 +34,7 @@ The bot stores board posts and scores in SQLite at `db/boards.db` by default, or
 
 To add static commands or copypastas, edit `data/commands.json` or `data/copypasta.json`. You do not need to run the bot for data-only changes.
 
-You need Blood 0.0.22, Clang 16 or later, and a test Discord server.
+You need Blood 0.0.24, Clang 16 or later, and a test Discord server.
 
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications) and generate a bot token.
 2. Under Bot, enable the Server Members and Message Content intents.

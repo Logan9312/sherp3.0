@@ -5,8 +5,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates clang curl git libc6-dev lld \
     && rm -rf /var/lib/apt/lists/*
 
-RUN curl -fsSL -o /tmp/install.sh https://raw.githubusercontent.com/anomalyco/blood/0d07ddcf89721ce27cff19f8a346029fc0f28937/tools/install/install.sh \
-    && sh /tmp/install.sh --version 0.0.22
+RUN curl -fsSL -o /tmp/install.sh https://raw.githubusercontent.com/anomalyco/blood/41b020de0f8213cccfbd1d538d937ca0eb4b9c1a/tools/install/install.sh \
+    && sh /tmp/install.sh --version 0.0.24
 ENV PATH="/root/.blood/bin:${PATH}"
 
 WORKDIR /src
