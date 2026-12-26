@@ -4,7 +4,8 @@ Lock {
       name: "bloodcord"
       url: "https://github.com/Logan9312/Bloodcord"
       version: "0.7.1"
-      commit: "dc02784b41a657fc6a856397df8d9eb8513129ec"
+      ref: "refs/heads/main"
+      commit: "9bc81c2b0fbb98cc621db36104ce6a1649e0d6dd"
       hash: "blake3:fb39afb56decec9d65502b1d8b22e58928ef031f9b73fb968100396f829d8e22"
       deps: ["http", "tls"]
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
