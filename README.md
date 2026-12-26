@@ -1,6 +1,6 @@
-# sherp2.0
+# sherp3.0
 
-Discord bot for the unofficial University of Alberta CS Discord server, written in Blood with [Bloodcord](https://github.com/Logan9312/Bloodcord). This is Logan's maintained fork of [Sooraj-beep/sherp2.0](https://github.com/Sooraj-beep/sherp2.0).
+Discord bot for the unofficial University of Alberta CS Discord server, written in Blood with [Bloodcord](https://github.com/Logan9312/Bloodcord). It is a rewrite of [Sooraj-beep/sherp2.0](https://github.com/Sooraj-beep/sherp2.0).
 
 View [Sherp's public Railway project](https://railway.com/project/c739b9d3-448c-4c47-bb47-f035f9140aae) or use `/railway` in Discord.
 
