@@ -28,7 +28,7 @@ priv layer NoDownloads: Downloads {
 }
 
 priv layer NoCourses: Courses {
-    fn reply(detail: CourseDetail, department: str, course: str) -> str { Catalog { courses: Map.new<str, Map<str, Course>>() }.reply(detail, department, course) }
+    fn reply(_detail: CourseDetail, department: str, course: str) -> str { "No course ${std.text.trim(department)} $course" }
 }
 
 priv fn person(id: u64, name: str) -> str {
@@ -116,7 +116,7 @@ test "slash commands answer the interaction" {
         for (data, body) in [
             (r#"{"id":"1","name":"hello","type":1}"#, r#"{"type":4,"data":{"content":"world"}}"#),
             (r#"{"id":"1","name":"kattis","type":1,"options":[{"name":"problem","type":1,"options":[{"name":"difficulty","type":4,"value":2}]}]}"#, r#"{"type":4,"data":{"content":"https://open.kattis.com/problems/three"}}"#),
-            (r#"{"id":"1","name":"course","type":1,"options":[{"name":"prereq","type":1,"options":[{"name":"department","type":3,"value":" cmput "},{"name":"course","type":3,"value":"174"}]}]}"#, r#"{"type":4,"data":{"content":"Could not find **CMPUT**"}}"#),
+            (r#"{"id":"1","name":"course","type":1,"options":[{"name":"prereq","type":1,"options":[{"name":"department","type":3,"value":" cmput "},{"name":"course","type":3,"value":"174"}]}]}"#, r#"{"type":4,"data":{"content":"No course cmput 174"}}"#),
             (r#"{"id":"1","name":"8ball","type":1}"#, r#"{"type":4,"data":{"content":"Yes."}}"#),
         ] {
             let calls = play([("INTERACTION_CREATE", slash(data))], no_replies())?
