@@ -4,31 +4,30 @@ priv const REACTORS_PER_PAGE: i64 = 100
 
 bundle BoardNeeds = { bloodcord.Rest, bloodcord.Cache, Store, std.Log }
 
-pub fn add_boards(mut on: bloodcord.Events, boards: Vec<Board>, lock: std.sync.Shared<std.sync.Mutex<()>>) needs { BoardNeeds } {
-    on.message_reaction_add { added => each_board(boards, lock) { board => try board.reaction_added(added) } }
-    on.message_reaction_remove { removed =>
-        each_board(boards, lock) { board =>
-            try board.reaction_removed(removed.channel_id, removed.message_id, Emoji.received(removed.emoji), removed.user_id)
-        }
-    }
-    on.message_reaction_remove_emoji { cleared =>
-        each_board(boards, lock) { board =>
-            try board.reactions_cleared(cleared.guild_id, cleared.channel_id, cleared.message_id, .Some(Emoji.received(cleared.emoji)))
-        }
-    }
-    on.message_reaction_remove_all { cleared =>
-        each_board(boards, lock) { board => try board.reactions_cleared(cleared.guild_id, cleared.channel_id, cleared.message_id, .None) }
-    }
-    on.message_delete { deleted => each_board(boards, lock) { board => try board.message_deleted(deleted.id) } }
-    on.message_delete_bulk { deleted => for id in deleted.ids { each_board(boards, lock) { board => try board.message_deleted(id) } } }
+pub fn add_boards(mut on: bloodcord.Events, boards: Vec<Board>, queue: std.sync.Shared<std.sync.Mutex<BoardQueue>>) needs { BoardNeeds } {
+    on.message_reaction_add { added => update_boards(boards, queue, .ReactionAdded { event: added.clone() }) }
+    on.message_reaction_remove { removed => update_boards(boards, queue, .ReactionRemoved { event: removed.clone() }) }
+    on.message_reaction_remove_emoji { cleared => update_boards(boards, queue, .EmojiCleared { event: cleared.clone() }) }
+    on.message_reaction_remove_all { cleared => update_boards(boards, queue, .AllCleared { event: cleared.clone() }) }
+    on.message_delete { deleted => update_boards(boards, queue, .MessageDeleted { id: deleted.id }) }
+    on.message_delete_bulk { deleted => for id in deleted.ids { update_boards(boards, queue, .MessageDeleted { id }) } }
 }
 
-@inline
-priv fn each_board(boards: Vec<Board>, lock: std.sync.Shared<std.sync.Mutex<()>>, update: |Board| -> Result<(), bloodcord.ApiError> from { update }) needs { std.Log } {
-    std.sync.Shared.with_mutex(lock) { mut _held =>
+priv fn update_boards(boards: Vec<Board>, queue: std.sync.Shared<std.sync.Mutex<BoardQueue>>, move event: BoardEvent) needs { BoardNeeds } {
+    handle_in_turn(queue, move event) { current =>
         for board in boards {
-            if update(board) is .Err(err) { std.Log.error("couldn't update the ${board.label}: $err") }
+            if (try board.update(current)) is .Err(err) { std.Log.error("couldn't update the ${board.label}: $err") }
         }
+    }
+}
+
+priv fn Board.update(x: Board, event: BoardEvent) needs { BoardNeeds } fails { bloodcord.ApiError } {
+    match event {
+        .ReactionAdded { event: added } => x.reaction_added(added)?,
+        .ReactionRemoved { event: removed } => x.reaction_removed(removed.channel_id, removed.message_id, Emoji.received(removed.emoji), removed.user_id)?,
+        .EmojiCleared { event: cleared } => x.reactions_cleared(cleared.guild_id, cleared.channel_id, cleared.message_id, .Some(Emoji.received(cleared.emoji)))?,
+        .AllCleared { event: cleared } => x.reactions_cleared(cleared.guild_id, cleared.channel_id, cleared.message_id, .None)?,
+        .MessageDeleted { id } => x.message_deleted(id)?,
     }
 }
 

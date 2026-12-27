@@ -286,3 +286,23 @@ test "everyone still reacting is found, a page at a time" {
         assert found.len() == 102 && found[100].id == person_id(201) && found[101].id == person_id(7)
     }
 }
+
+test "events that arrive while another is being handled wait in the queue instead of holding up their handler" {
+    let queue = std.sync.Shared.new_mutex<BoardQueue>(BoardQueue {})
+    defer std.sync.Shared.release_mutex(move queue)
+    let handled: Vec<u64> = []
+    for first in [1u64, 4] {
+        handle_in_turn(queue, deletion(first)) { event =>
+            let id = deleted_id(event)
+            if id == first {
+                for later in [first + 1, first + 2] { handle_in_turn(queue, deletion(later)) { _ => handled.push(0) } }
+            }
+            handled.push(id)
+        }
+    }
+    assert handled == [1, 2, 3, 4, 5, 6]
+}
+
+priv fn deletion(id: u64) -> BoardEvent { .MessageDeleted { id: bloodcord.MessageId { value: id } } }
+
+priv fn deleted_id(event: BoardEvent) -> u64 { if event is .MessageDeleted(id) { id.value } else { 0 } }
