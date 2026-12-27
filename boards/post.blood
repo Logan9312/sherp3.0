@@ -13,11 +13,14 @@ priv fn jump_button(label: str, guild: bloodcord.GuildId, channel: bloodcord.Cha
 }
 
 priv fn replied_message(source: bloodcord.Message, channel: bloodcord.ChannelId, id: bloodcord.MessageId) -> Option<bloodcord.Message> needs { bloodcord.Rest, std.Log } {
-    if source.referenced_message is .Some(reply) { return .Some(reply.clone()) }
-    try { .Some(bloodcord.get_message(channel, id)?) } catch {
-        err => {
-            std.Log.warn("couldn't read a replied-to message: $err")
-            .None
+    match source.referenced_message {
+        .Set(reply) => .Some(reply.clone()),
+        .Clear => .None,
+        .Unchanged => try { .Some(bloodcord.get_message(channel, id)?) } catch {
+            err => {
+                std.Log.warn("couldn't read a replied-to message: $err")
+                .None
+            },
         },
     }
 }

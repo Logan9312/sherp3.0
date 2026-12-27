@@ -9,6 +9,7 @@ priv layer NoScores: Scores { fn scores(_board: BoardKind, _guild: bloodcord.Gui
 priv layer NoServers: bloodcord.Gateway {
     fn listen(_handled_events: Vec<str>, _sink: std.sync.Channel<bloodcord.Event>) fails { bloodcord.GatewayError } { () }
     fn send_command(_command: bloodcord.GatewayCommand) { () }
+    fn runs_elsewhere(_guild: bloodcord.GuildId) -> bool { false }
 }
 
 priv fn test_sherp() -> Sherp { Sherp { settings: test_settings(), content: test_content() } }

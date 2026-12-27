@@ -20,7 +20,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.24
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
       - run: ./sqlite/fetch.sh
       - run: blood pkg fetch
       - run: blood check

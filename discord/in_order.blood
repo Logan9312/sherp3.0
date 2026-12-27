@@ -18,14 +18,13 @@ pub layer InOrder: bloodcord.Gateway needs { bloodcord.Gateway, Members, RecentM
                 bloodcord.Gateway.listen(wanted, arriving)?
             }
             pass_on(arriving, sink)
-            match std.tasks.Task.join(move listening) {
-                .Ok(_) => (),
-                .Err(err) => fail err,
-            }
+            std.tasks.Task.join(move listening)?
         }
     }
 
     fn send_command(command: bloodcord.GatewayCommand) { bloodcord.Gateway.send_command(command) }
+
+    fn runs_elsewhere(guild: bloodcord.GuildId) -> bool { bloodcord.Gateway.runs_elsewhere(guild) }
 }
 
 priv fn pass_on(arriving: std.sync.Channel<bloodcord.Event>, sink: std.sync.Channel<bloodcord.Event>)

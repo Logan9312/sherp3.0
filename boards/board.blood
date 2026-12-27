@@ -43,17 +43,19 @@ pub fn wall_of_shame() -> Board {
     }
 }
 
-pub fn Board.threshold_for(x: Board, emoji: Emoji) -> Option<i64> needs { Members, bloodcord.Cache } {
+pub fn Board.threshold_for(x: Board, emoji: Emoji) -> Option<i64> needs { bloodcord.Cache } {
     if x.excluded.contains(emoji) { return .None }
     if emoji == x.emoji { return .Some(x.threshold) }
     if x.other_threshold is .None || emoji.custom_id() is .Some(id) && !can_use_emoji(id) { return .None }
     x.other_threshold
 }
 
-priv fn can_use_emoji(id: bloodcord.EmojiId) -> bool needs { Members, bloodcord.Cache } {
-    for membership in Members.memberships() {
-        if bloodcord.Cache.guild(membership.guild) is .Some(guild) && guild.emojis.find({ emoji => emoji.id == id }) is .Some(emoji) {
-            return emoji.available != .Some(false) && (emoji.roles.is_empty() || emoji.roles.any { role => membership.my_roles.contains(role) })
+priv fn can_use_emoji(id: bloodcord.EmojiId) -> bool needs { bloodcord.Cache } {
+    let .Some(me) = bloodcord.Cache.me() else { return false }
+    for guild in bloodcord.Cache.guilds() {
+        if guild.emojis.find({ emoji => emoji.id == id }) is .Some(emoji) {
+            let my_roles = bloodcord.Cache.member(guild.id, me.id).map_or([]) { move member => member.roles.clone() }
+            return emoji.available != .Some(false) && (emoji.roles.is_empty() || emoji.roles.any { role => my_roles.contains(role) })
         }
     }
     false
