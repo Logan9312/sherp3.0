@@ -47,7 +47,7 @@ priv fn startup_replies() -> Map<str, str> {
 test "starting replaces the global commands with one request" {
     let calls = std.sync.Channel.new<Call>(0)
     defer std.sync.Channel.release(move calls)
-    provide { std.Log.Null, FakeDiscord(calls, startup_replies()), OnlyHello } { publish_commands()? }
+    provide { std.Log.Null, FakeDiscord(calls, startup_replies()), OnlyHello } { publish_commands() }
     let sent = drained(calls)
     assert [call.path.clone() for call in sent] == ["/applications/@me", "/applications/9/commands"]
     assert sent[1].method == .Put && sent[1].body.contains("\"name\":\"hello\"")
@@ -58,6 +58,6 @@ test "the bot still starts when Discord refuses its commands" {
     defer std.sync.Channel.release(move calls)
     let replies = startup_replies()
     replies.insert("Method.Put /applications/9/commands", DISCORD_ERROR.clone())
-    provide { std.Log.Null, FakeDiscord(calls, replies), OnlyHello } { publish_commands()? }
+    provide { std.Log.Null, FakeDiscord(calls, replies), OnlyHello } { publish_commands() }
     assert drained(calls).len() == 2
 }

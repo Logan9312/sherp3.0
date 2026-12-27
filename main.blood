@@ -3,7 +3,7 @@ namespace sherp
 priv const KEEP_CONNECTIONS_MS: u64 = 90000
 
 pub fn main() fails {
-    std.sys.IoError, std.Malformed, std.json.Bad, toml.Error, config.Error, bloodcord.GatewayError, bloodcord.ApiError, bloodcord.BadCommand,
+    std.sys.IoError, std.Malformed, std.json.Bad, toml.Error, config.Error, bloodcord.GatewayError,
 } {
     provide { bloodcord.Host, sqlite.Native } {
         let started_at = std.sys.Clock.now()
@@ -40,9 +40,13 @@ priv fn open_saved_boards(path: str) -> Option<std.sync.Shared<std.sync.Mutex<sq
 
 priv fn run(sherp: Sherp)
     needs { bloodcord.Host, bloodcord.Gateway, BoardNeeds, Leaderboards, Courses, RecentMessages, Snipes, Downloads, Vitals }
-    fails { std.sys.IoError, bloodcord.GatewayError, bloodcord.ApiError, bloodcord.BadCommand } {
+    fails { std.sys.IoError, bloodcord.GatewayError } {
     provide { Bot(sherp) } {
-        publish_commands()?
+        publish_commands()
         bloodcord.run_until_stopped()?
     }
+}
+
+priv fn publish_commands() needs { bloodcord.Rest, bloodcord.Handler, std.Log } {
+    try { let _ = bloodcord.overwrite_commands(.Global)? } catch { err => std.Log.error("couldn't publish the slash commands: $err") }
 }
