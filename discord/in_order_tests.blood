@@ -8,6 +8,6 @@ test "messages and names are remembered before the bot handles an event" {
         let sink = std.sync.Channel.new<bloodcord.Event>(0)
         defer std.sync.Channel.release(move sink)
         bloodcord.Gateway.listen([], sink)?
-        assert RecentMessages.take_deleted(bloodcord.MessageId { value: 20 }).map({ move found => found.message.content.clone() }) == .Some("secret")
+        assert RecentMessages.take_deleted(bloodcord.MessageId { value: 20 }).map({ move found => found.content.clone() }) == .Some("secret")
     }
 }

@@ -33,6 +33,17 @@ test "only the newest 1000 messages stay cached" {
         assert RecentMessages.count() == 1000
         for id in [5u64, 1005] { RecentMessages.observe(bloodcord.Event.from_dispatch("MESSAGE_DELETE", "{\"id\":\"$id\",\"channel_id\":\"2\"}")) }
         assert RecentMessages.take_deleted(bloodcord.MessageId { value: 5 }) is .None
-        assert RecentMessages.take_deleted(bloodcord.MessageId { value: 1005 }).map({ move found => found.message.content.clone() }) == .Some("edited")
+        assert RecentMessages.take_deleted(bloodcord.MessageId { value: 1005 }).map({ move found => found.content.clone() }) == .Some("edited")
     }
+}
+
+test "only expired snipes are forgotten" {
+    let now: u64 = 1000
+    let saved: Vec<Sniped> = [Sniped { message: test_message(2), files: [], expires_at: now }, Sniped { message: test_message(3), files: [], expires_at: now + 1 }]
+    forget_expired_at(mut saved, now)
+    assert [one.message.channel.value for one in saved] == [3]
+}
+
+priv fn test_message(channel: u64) -> SnipeableMessage {
+    SnipeableMessage { channel: bloodcord.ChannelId { value: channel }, content: "secret", author: "ada(ada)", avatar: "", attachments: [] }
 }

@@ -56,6 +56,9 @@ pub layer Bot(sherp: Sherp): bloodcord.Handler needs { SharedNeeds, BoardNeeds, 
     fn events(mut on: bloodcord.Events) fails { bloodcord.ApiError } {
         on.message_delete { deleted => capture_deleted(deleted, sherp.settings.snipe_seconds) }
         add_boards(mut on, sherp.settings.boards(), board_queue)
-        on.message_create { event => sherp.answer(event)? }
+        on.message_create { event =>
+            Snipes.forget_expired()
+            sherp.answer(event)?
+        }
     }
 }

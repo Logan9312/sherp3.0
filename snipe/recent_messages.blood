@@ -2,14 +2,38 @@ namespace sherp
 
 priv const MOST_MESSAGES: u64 = 1000
 
+@derive(Eq, std.Show)
+pub struct SnipeableMessage {
+    pub channel: bloodcord.ChannelId,
+    pub content: str,
+    pub author: str,
+    pub avatar: str,
+    pub attachments: Vec<SnipeableFile>,
+}
+
+@derive(Eq, std.Show)
+pub struct SnipeableFile { pub name: str, pub url: str, pub proxy_url: str }
+
+priv fn SnipeableMessage.of(event: bloodcord.MessageCreateEvent) -> SnipeableMessage {
+    let author = event.message.author
+    let nick: Option<str> = if event.member is .Some(member) { member.nick.clone() } else { .None }
+    SnipeableMessage {
+        channel: event.message.channel_id,
+        content: event.message.content.clone(),
+        author: "${display_name(author, nick)}(${author.username})",
+        avatar: member_avatar_url(event),
+        attachments: [SnipeableFile { name: file.filename.clone(), url: file.url.clone(), proxy_url: file.proxy_url.clone() } for file in event.message.attachments],
+    }
+}
+
 priv struct Messages {
-    recent: Map<bloodcord.MessageId, bloodcord.MessageCreateEvent> = Map.new<bloodcord.MessageId, bloodcord.MessageCreateEvent>(),
-    deleted: Map<bloodcord.MessageId, bloodcord.MessageCreateEvent> = Map.new<bloodcord.MessageId, bloodcord.MessageCreateEvent>(),
+    recent: Map<bloodcord.MessageId, SnipeableMessage> = Map.new<bloodcord.MessageId, SnipeableMessage>(),
+    deleted: Map<bloodcord.MessageId, SnipeableMessage> = Map.new<bloodcord.MessageId, SnipeableMessage>(),
 }
 
 pub shareable service RecentMessages {
     fn observe(event: bloodcord.Event);
-    fn take_deleted(message: bloodcord.MessageId) -> Option<bloodcord.MessageCreateEvent>;
+    fn take_deleted(message: bloodcord.MessageId) -> Option<SnipeableMessage>;
     fn count() -> u64;
 }
 
@@ -18,7 +42,7 @@ pub layer MessagesInMemory: RecentMessages {
 
     fn observe(event: bloodcord.Event) { std.sync.Shared.with_mutex(kept) { mut messages => messages.remember(event) } }
 
-    fn take_deleted(message: bloodcord.MessageId) -> Option<bloodcord.MessageCreateEvent> {
+    fn take_deleted(message: bloodcord.MessageId) -> Option<SnipeableMessage> {
         std.sync.Shared.with_mutex(kept) { mut messages => messages.deleted.remove(message) }
     }
 
@@ -28,13 +52,13 @@ pub layer MessagesInMemory: RecentMessages {
 priv fn Messages.remember(mut x: Messages, event: bloodcord.Event) {
     match event {
         .MessageCreate(created) => {
-            x.recent.insert(created.message.id, created.clone())
+            x.recent.insert(created.message.id, SnipeableMessage.of(created))
             if x.recent.len() > MOST_MESSAGES {
                 let oldest = x.recent.keys_view()[0]
                 let _ = x.recent.shift_remove(oldest)
             }
         },
-        .MessageUpdate(edited) => if x.recent.contains(edited.message.id) { x.recent.insert(edited.message.id, edited.clone()) },
+        .MessageUpdate(edited) => if x.recent.contains(edited.message.id) { x.recent.insert(edited.message.id, SnipeableMessage.of(edited)) },
         .MessageDelete(deleted) => if x.recent.shift_remove(deleted.id) is .Some(message) { x.deleted.insert(deleted.id, message.clone()) },
         .MessageDeleteBulk(deleted) => for id in deleted.ids { let _ = x.recent.shift_remove(id) },
         _ => (),
