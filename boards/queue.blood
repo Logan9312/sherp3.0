@@ -1,0 +1,35 @@
+namespace sherp
+
+pub enum BoardEvent {
+    ReactionAdded { event: bloodcord.MessageReactionAddEvent },
+    ReactionRemoved { event: bloodcord.MessageReactionRemoveEvent },
+    EmojiCleared { event: bloodcord.MessageReactionRemoveEmojiEvent },
+    AllCleared { event: bloodcord.MessageReactionRemoveAllEvent },
+    MessageDeleted { id: bloodcord.MessageId },
+}
+
+pub struct BoardQueue { priv waiting: std.VecDeque<BoardEvent> = std.VecDeque.new<BoardEvent>(), priv is_draining: bool = false }
+
+/// Blood gives each waiting task its own thread, so a waiting event is queued for whichever handler is already working.
+pub fn handle_in_turn(queue: std.sync.Shared<std.sync.Mutex<BoardQueue>>, move event: BoardEvent, handle: |BoardEvent| -> ()) {
+    let should_drain = std.sync.Shared.with_mutex(queue) { mut turn => turn.join(event.clone()) }
+    if !should_drain { return }
+    loop {
+        let next = std.sync.Shared.with_mutex(queue) { mut turn => turn.next() }
+        let .Some(current) = next else { return }
+        handle(current)
+    }
+}
+
+pub fn BoardQueue.join(mut x: BoardQueue, move event: BoardEvent) -> bool {
+    x.waiting.push_back(move event)
+    let should_drain = !x.is_draining
+    x.is_draining = true
+    should_drain
+}
+
+pub fn BoardQueue.next(mut x: BoardQueue) -> Option<BoardEvent> {
+    let first: Option<BoardEvent> = x.waiting.pop_front()
+    if first is .None { x.is_draining = false }
+    first
+}

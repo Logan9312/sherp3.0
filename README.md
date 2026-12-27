@@ -63,7 +63,7 @@ SQLite may keep `-wal` and `-shm` files beside the board database. Keep them tog
 
 Each folder is one feature with its commands, data and tests. `bot.blood` puts them together and `main.blood` picks the layers. `discord/` holds what the features share, such as commands that work as both `?name` and `/name`.
 
-Board events take turns through one lock, which doesn't keep the order of events that arrive together. Each star or un-star asks Discord whether that person is reacting now before it changes any points, and clearing reactions keeps the points of anyone Discord still lists.
+Board events wait in one queue and are handled one at a time, though events that arrive together can join it in any order. Each star or un-star asks Discord whether that person is reacting now before it changes any points, and clearing reactions keeps the points of anyone Discord still lists.
 
 `sqlite/` wraps the regular C SQLite library. `fetch.sh` downloads the SQLite 3.55.0 source and checks its hash, and the build compiles it into the bot.
 
