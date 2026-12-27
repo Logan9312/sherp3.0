@@ -1,7 +1,33 @@
 namespace sherp
 
 test "a missing course list is reported instead of stopping the bot" {
-    provide { std.sys.SystemFs, std.Log.Null, CoursesOnDemand("missing.json") } {
+    provide { sqlite.Native, std.Log.Null, CoursesOnDisk("missing.db") } {
         assert Courses.reply(.Description, "CMPUT", "174") == "The course list is unavailable."
     }
+}
+
+test "courses are found whatever the case, and missing details are explained" {
+    provide { std.sys.SystemFs, sqlite.Native, std.Log.Null } {
+        let path = "bin/courses-test.db"
+        std.sys.Fs.make_dir_all("bin")?
+        if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+        defer { let _ = try std.sys.Fs.remove(path) }
+        save_courses(path)?
+        provide { CoursesOnDisk(path) } {
+            assert Courses.reply(.Description, " cmput", "229 ") == "**CMPUT 229 - Computer Organization**\nFaculty of Science\nNumber representation."
+            assert Courses.reply(.Prerequisites, "CMPUT", "229") == "**CMPUT 229 - Computer Organization**\nCMPUT 175"
+            assert Courses.reply(.Prerequisites, "CMPUT", "101") == "**CMPUT 101 - Introduction**\nNo prerequisites"
+            assert Courses.reply(.Description, "CMPUT", "101") == "There is no available course description for **CMPUT 101**."
+            assert Courses.reply(.Description, "CMPUT", "999") == "Could not find **999** in the CMPUT department"
+            assert Courses.reply(.Description, "NOPE", "229") == "Could not find **NOPE**"
+        }
+    }
+}
+
+priv fn save_courses(path: str) needs { sqlite.Native } fails { sqlite.Error } {
+    let db = sqlite.Database.open(path)?
+    defer sqlite.Database.close(move db)
+    db.run("CREATE TABLE courses (department TEXT, code TEXT, name TEXT, faculty TEXT, description TEXT, prerequisites TEXT)", [])?
+    db.run("INSERT INTO courses VALUES ('CMPUT', '229', 'Computer Organization', 'Faculty of Science', 'Number representation.', 'CMPUT 175')", [])?
+    db.run("INSERT INTO courses VALUES ('CMPUT', '101', 'Introduction', 'Faculty of Science', NULL, NULL)", [])?
 }

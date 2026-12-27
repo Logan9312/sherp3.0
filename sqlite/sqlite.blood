@@ -24,6 +24,7 @@ priv const MISMATCH: i32 = 20
 priv const OUT_OF_RANGE: i32 = 25
 priv const ROW: i32 = 100
 priv const DONE: i32 = 101
+priv const READ_ONLY: i32 = 1
 priv const READ_WRITE_CREATE: i32 = 6
 priv const PERSISTENT: u32 = 1
 priv const COPY_TEXT: u64 = 0xFFFF_FFFF_FFFF_FFFF
@@ -50,13 +51,21 @@ pub fn Columns.text(x: Columns, column: u64) -> str fails { Error } {
     if x.values.get_view(column) is .Some(.Text(value)) { value.clone() } else { fail mismatch(column, "text") }
 }
 
+pub fn Columns.optional_text(x: Columns, column: u64) -> Option<str> fails { Error } {
+    if x.values.get_view(column) is .Some(.Null) { .None } else { .Some(x.text(column)?) }
+}
+
 pub fn mismatch(column: u64, expected: str) -> Error { Error { code: MISMATCH, message: "column ${column + 1} should hold $expected" } }
 
 pub linear struct Database { priv handle: u64, priv statements: Map<str, u64> }
 
-pub fn Database.open(path: str) -> Database needs { Native } fails { Error } {
+pub fn Database.open(path: str) -> Database needs { Native } fails { Error } { open_with(path, READ_WRITE_CREATE)? }
+
+pub fn Database.open_read_only(path: str) -> Database needs { Native } fails { Error } { open_with(path, READ_ONLY)? }
+
+priv fn open_with(path: str, flags: i32) -> Database needs { Native } fails { Error } {
     let handle: u64 = 0
-    let code = with_c_string(path) { text => Native.open(text, mut handle, READ_WRITE_CREATE, 0) }?
+    let code = with_c_string(path) { text => Native.open(text, mut handle, flags, 0) }?
     if code != OK {
         let error = last_error(handle, code)
         let _ = Native.close(handle)
