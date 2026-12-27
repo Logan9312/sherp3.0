@@ -27,4 +27,6 @@ COPY --from=build /src/data data
 COPY attachments attachments
 COPY --from=build /src/bin/sherp /usr/local/bin/sherp
 
+ENV MALLOC_ARENA_MAX=1
+
 CMD ["sherp"]
