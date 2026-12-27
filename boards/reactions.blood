@@ -2,7 +2,7 @@ namespace sherp
 
 priv const REACTORS_PER_PAGE: i64 = 100
 
-bundle BoardNeeds = { bloodcord.Rest, bloodcord.Cache, Store, Members, std.Log }
+bundle BoardNeeds = { bloodcord.Rest, bloodcord.Cache, Store, std.Log }
 
 pub fn add_boards(mut on: bloodcord.Events, boards: Vec<Board>, lock: std.sync.Shared<std.sync.Mutex<()>>) needs { BoardNeeds } {
     on.message_reaction_add { added => each_board(boards, lock) { board => try board.reaction_added(added) } }
@@ -182,7 +182,7 @@ priv fn reaction_count(message: bloodcord.Message, emoji: Emoji) -> Option<i64> 
     .None
 }
 
-pub fn board_title(board: Board, message: bloodcord.Message) -> str needs { Members, bloodcord.Cache } {
+pub fn board_title(board: Board, message: bloodcord.Message) -> str needs { bloodcord.Cache } {
     let counts: Vec<str> = []
     for reaction in message.reactions {
         let emoji = Emoji.received(reaction.emoji)

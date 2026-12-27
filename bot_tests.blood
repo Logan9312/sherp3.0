@@ -10,7 +10,7 @@ priv layer FakeDiscord(calls: std.sync.Channel<Call>, replies: Map<str, str>): b
     fn send(request: bloodcord.Request) -> str fails { bloodcord.ApiError } {
         let _ = calls.try_send(Call { method: request.method, path: request.path.clone(), body: request.body.clone() ?? "" })
         let reply = replies.lookup("${request.method} ${request.path}") ?? ""
-        if reply == DISCORD_ERROR { fail .Refused { status: 403, code: 50007, message: "Cannot send messages to this user" } }
+        if reply == DISCORD_ERROR { fail .Refused { status: 403, code: .Some(50007), message: "Cannot send messages to this user" } }
         reply
     }
 }
@@ -20,6 +20,7 @@ priv layer FakeGateway(events: Vec<(str, str)>): bloodcord.Gateway {
         for (name, json) in events { let _ = sink.try_send(bloodcord.Event.from_dispatch(name, json)) }
     }
     fn send_command(_command: bloodcord.GatewayCommand) { () }
+    fn runs_elsewhere(_guild: bloodcord.GuildId) -> bool { false }
 }
 
 priv layer NoDownloads: Downloads {
