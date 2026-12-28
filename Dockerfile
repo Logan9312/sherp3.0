@@ -16,11 +16,7 @@ COPY . .
 RUN ./courses/build.sh && rm data/ualberta.ca.json
 RUN blood pkg fetch && blood build sherp.main --opt 3 --lto full -o bin/sherp
 
-FROM debian:trixie-slim
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+FROM gcr.io/distroless/base-nossl-debian13
 
 WORKDIR /app
 COPY --from=build /src/data data
