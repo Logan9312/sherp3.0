@@ -2,7 +2,7 @@ namespace sherp
 
 @derive(Eq, std.Show)
 pub struct Sniped {
-    pub message: bloodcord.MessageCreateEvent,
+    pub message: SnipeableMessage,
     pub files: Vec<bloodcord.Upload>,
     pub expires_at: u64,
 }
@@ -25,6 +25,7 @@ pub layer HttpDownloads: Downloads
 
 pub shareable service Snipes {
     fn save(sniped: Sniped);
+    fn forget_expired();
     fn take(channel: bloodcord.ChannelId) -> Vec<Sniped>;
 }
 
@@ -34,9 +35,14 @@ pub layer RecentSnipes: Snipes needs { std.sys.Clock } {
     fn save(sniped: Sniped) {
         let now = std.sys.Clock.now()
         std.sync.Shared.with_mutex(saved) { mut all =>
-            all.retain({ one => one.expires_at > now })
+            forget_expired_at(mut all, now)
             all.push(sniped.clone())
         }
+    }
+
+    fn forget_expired() {
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex(saved) { mut all => forget_expired_at(mut all, now) }
     }
 
     fn take(channel: bloodcord.ChannelId) -> Vec<Sniped> {
@@ -45,18 +51,20 @@ pub layer RecentSnipes: Snipes needs { std.sys.Clock } {
     }
 }
 
+priv fn forget_expired_at(mut all: Vec<Sniped>, now: u64) { all.retain({ one => one.expires_at > now }) }
+
 priv fn take_channel(mut all: Vec<Sniped>, channel: bloodcord.ChannelId, now: u64) -> Vec<Sniped> {
-    all.retain({ one => one.expires_at > now })
-    let taken = all.filter({ one => one.message.message.channel_id == channel })
-    all.retain({ one => one.message.message.channel_id != channel })
+    forget_expired_at(mut all, now)
+    let taken = all.filter({ one => one.message.channel == channel })
+    all.retain({ one => one.message.channel != channel })
     taken
 }
 
 pub fn capture_deleted(deleted: bloodcord.MessageDeleteEvent, seconds: SnipeSeconds) needs { RecentMessages, Downloads, Snipes, std.sys.Clock, std.Log } {
     let .Some(message) = RecentMessages.take_deleted(deleted.id) else { return }
     let files: Vec<bloodcord.Upload> = []
-    for attachment in message.message.attachments {
-        try { files.push(bloodcord.Upload { filename: attachment.filename.clone(), data: download(attachment)? }) } catch {
+    for attachment in message.attachments {
+        try { files.push(bloodcord.Upload { filename: attachment.name.clone(), data: download(attachment)? }) } catch {
             DownloadFailed { detail } => std.Log.warn("couldn't save a deleted attachment: $detail"),
         }
     }
@@ -64,19 +72,17 @@ pub fn capture_deleted(deleted: bloodcord.MessageDeleteEvent, seconds: SnipeSeco
     Snipes.save(Sniped { message, files, expires_at })
 }
 
-priv fn download(attachment: bloodcord.Attachment) -> Vec<u8> needs { Downloads } fails { DownloadFailed } {
+priv fn download(attachment: SnipeableFile) -> Vec<u8> needs { Downloads } fails { DownloadFailed } {
     try { Downloads.fetch(attachment.proxy_url)? } catch { DownloadFailed { .. } => Downloads.fetch(attachment.url)? }
 }
 
 priv fn sniped_reply(sniped: Sniped) -> bloodcord.MessageCreate {
-    let author = sniped.message.message.author
-    let nick: Option<str> = if sniped.message.member is .Some(member) { member.nick.clone() } else { .None }
     let embeds: Vec<bloodcord.Embed> = [bloodcord.Embed {
-        description: sniped.message.message.content.clone(),
+        description: sniped.message.content.clone(),
         color: .Some(0x00ff00),
         author: .Some(bloodcord.EmbedAuthor {
-            name: "${display_name(author, nick)}(${author.username})",
-            icon_url: member_avatar_url(sniped.message),
+            name: sniped.message.author.clone(),
+            icon_url: sniped.message.avatar.clone(),
         }),
     }]
     for file in sniped.files {
