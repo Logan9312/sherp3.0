@@ -14,7 +14,7 @@ COPY sqlite/fetch.sh sqlite/
 RUN ./sqlite/fetch.sh
 COPY . .
 RUN ./courses/build.sh && rm data/ualberta.ca.json
-RUN blood pkg fetch && blood build sherp.main --opt 3 --lto full -o bin/sherp
+RUN blood build sherp.main --opt 3 --lto full -o bin/sherp
 
 FROM gcr.io/distroless/base-nossl-debian13
 
