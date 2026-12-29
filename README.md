@@ -51,7 +51,6 @@ You need Blood 0.0.26, Clang 16 or later, the `sqlite3` command, and a test Disc
    ```bash
    ./sqlite/fetch.sh
    ./courses/build.sh
-   blood pkg fetch
    blood build sherp.main --opt 3 --lto full -o bin/sherp
    ./bin/sherp
    ```
