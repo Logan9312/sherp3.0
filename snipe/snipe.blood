@@ -14,17 +14,14 @@ pub shareable service Downloads {
     fn fetch(url: str) -> Vec<u8> fails { DownloadFailed };
 }
 
-pub layer HttpDownloads: Downloads
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+pub layer HttpDownloads: Downloads needs { http.Client } {
     fn fetch(url: str) -> Vec<u8> fails { DownloadFailed } {
-        provide { http.ClientFetch(http.ClientFetchConfig {}) } {
-            try { http.Client.get(url)?.filter_status_ok()?.body } catch { err => fail DownloadFailed { detail: "$err" } }
-        }
+        try { http.Client.get(url)?.filter_status_ok()?.body } catch { err => fail DownloadFailed { detail: "$err" } }
     }
 }
 
 pub shareable service Snipes {
-    fn save(sniped: Sniped);
+    fn save(move sniped: Sniped);
     fn forget_expired();
     fn take(channel: bloodcord.ChannelId) -> Vec<Sniped>;
 }
@@ -32,11 +29,11 @@ pub shareable service Snipes {
 pub layer RecentSnipes: Snipes needs { std.sys.Clock } {
     let saved: std.sync.Shared<std.sync.Mutex<Vec<Sniped>>> = std.sync.Shared.new_mutex<Vec<Sniped>>([])
 
-    fn save(sniped: Sniped) {
+    fn save(move sniped: Sniped) {
         let now = std.sys.Clock.now()
         std.sync.Shared.with_mutex(saved) { mut all =>
             forget_expired_at(mut all, now)
-            all.push(sniped.clone())
+            all.push(move sniped)
         }
     }
 
@@ -54,9 +51,12 @@ pub layer RecentSnipes: Snipes needs { std.sys.Clock } {
 priv fn forget_expired_at(mut all: Vec<Sniped>, now: u64) { all.retain({ one => one.expires_at > now }) }
 
 priv fn take_channel(mut all: Vec<Sniped>, channel: bloodcord.ChannelId, now: u64) -> Vec<Sniped> {
-    forget_expired_at(mut all, now)
-    let taken = all.filter({ one => one.message.channel == channel })
-    all.retain({ one => one.message.channel != channel })
+    let taken: Vec<Sniped> = []
+    let saved = std.mem.take(mut all)
+    for one in move saved {
+        if one.expires_at <= now { continue }
+        if one.message.channel == channel { taken.push(move one) } else { all.push(move one) }
+    }
     taken
 }
 
@@ -102,7 +102,7 @@ priv fn snipe(mut request: Request) needs { bloodcord.Rest, Snipes } fails { blo
     for i in 0..sniped.len() {
         try { request.send(sniped_reply(sniped[i]), sniped[i].files)? } catch {
             err => {
-                for unsent in sniped.view_of()[i..] { Snipes.save(unsent) }
+                for unsent in sniped.view_of()[i..] { Snipes.save(unsent.clone()) }
                 fail err
             },
         }

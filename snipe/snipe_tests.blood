@@ -44,6 +44,26 @@ test "only expired snipes are forgotten" {
     assert [one.message.channel.value for one in saved] == [3]
 }
 
+test "taking snipes keeps attachments in order and leaves other channels alone" {
+    let saved: Vec<Sniped> = []
+    for (channel, expiry) in [(2u64, 11u64), (3, 12), (2, 10), (3, 9), (2, 13)] {
+        let file = bloodcord.Upload { filename: "$expiry.txt", data: [expiry.to_u8()] }
+        saved.push(Sniped { message: test_message(channel), files: [file], expires_at: expiry })
+    }
+    let taken = take_channel(mut saved, bloodcord.ChannelId { value: 2 }, 10)
+    assert [item.files[0].data[0] for item in taken] == [11u8, 13]
+    assert [item.files[0].data[0] for item in saved] == [12u8]
+}
+
 priv fn test_message(channel: u64) -> SnipeableMessage {
     SnipeableMessage { channel: bloodcord.ChannelId { value: channel }, content: "secret", author: "ada(ada)", avatar: "", attachments: [] }
+}
+
+test "a failed proxy download falls back to the original attachment" {
+    provide { http.Client.Stub(http.ClientStubConfig {}), HttpDownloads } {
+        http.ClientStubCtrl.on_get("/proxy", 404, "missing")
+        http.ClientStubCtrl.on_bytes(.Get, .Exact { path: "/original" }, 200, [0, 255])
+        let file = SnipeableFile { name: "file", proxy_url: "https://example.com/proxy", url: "https://example.com/original" }
+        assert download(file)? == [0u8, 255]
+    }
 }

@@ -59,7 +59,10 @@ priv fn Messages.remember(mut x: Messages, event: bloodcord.Event) {
             }
         },
         .MessageUpdate(edited) => if x.recent.contains(edited.message.id) { x.recent.insert(edited.message.id, SnipeableMessage.of(edited)) },
-        .MessageDelete(deleted) => if x.recent.shift_remove(deleted.id) is .Some(message) { x.deleted.insert(deleted.id, message.clone()) },
+        .MessageDelete(deleted) => {
+            let .Some(message) = x.recent.shift_remove(deleted.id) else { return }
+            x.deleted.insert(deleted.id, message)
+        },
         .MessageDeleteBulk(deleted) => for id in deleted.ids { let _ = x.recent.shift_remove(id) },
         _ => (),
     }

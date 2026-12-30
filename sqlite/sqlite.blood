@@ -77,7 +77,7 @@ priv fn open_with(path: str, flags: i32) -> Database needs { Native } fails { Er
 
 pub fn Database.close(move db: Database) needs { Native } {
     let Database { handle, statements } = move db
-    for statement in statements.values() { let _ = Native.finalize(statement) }
+    for statement in statements.values_view() { let _ = Native.finalize(statement) }
     let _ = Native.close(handle)
 }
 

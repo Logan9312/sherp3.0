@@ -28,11 +28,12 @@ priv fn Sherp.answer(x: Sherp, event: bloodcord.MessageCreateEvent) needs { Shar
     if event.message.author.bot == .Some(true) { return }
     forward_sherp_reply(event)?
     let message = event.message.content
+    if !std.text.trim_view(message).starts_with("?") && !message.contains("?pasta") { return }
     let request = Request.from_message(event)
     if answer_with_reply(mut request, message, x.content.replies)? { return }
     let .Some(name) = command_name(message) else { return }
     if name == "help" { return answer_help(mut request, message, x.known_commands()?)? }
-    let asked = SharedCommands.asked_for(name, request)
+    let asked = SharedCommands.asked_for(name, move request)
     x.shared_commands(mut asked)?
 }
 
