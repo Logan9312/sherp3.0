@@ -10,25 +10,17 @@ pub struct SharedCommands { asked: Asked, pub known: Vec<SharedCommand> = [] }
 
 pub fn SharedCommands.listing() -> SharedCommands { SharedCommands { asked: .ForTheList } }
 
-pub fn SharedCommands.asked_for(name: str, request: Request) -> SharedCommands {
-    SharedCommands { asked: .For { name: name.clone(), request: request.clone() } }
+pub fn SharedCommands.asked_for(name: str, move request: Request) -> SharedCommands {
+    SharedCommands { asked: .For { name: name.clone(), request } }
 }
 
 @inline
-pub fn SharedCommands.route(mut x: SharedCommands, command: SharedCommand, run: |mut Request| -> () from { run } fails E) fails E {
-    if x.asked is .ForTheList { return x.known.push(command.clone()) }
-    if x.take_request(command.name) is .Some(found) {
-        let request = found.clone()
-        run(mut request)?
-    }
-}
-
-priv fn SharedCommands.take_request(mut x: SharedCommands, command: str) -> Option<Request> {
-    let .For { name, request } = x.asked else { return .None }
-    if name != command { return .None }
-    let taken = request.clone()
-    x.asked = .Answered
-    .Some(taken)
+pub fn SharedCommands.route(mut x: SharedCommands, move command: SharedCommand, run: |mut Request| -> () from { run } fails E) fails E {
+    if x.asked is .ForTheList { return x.known.push(move command) }
+    let .For { name, .. } = x.asked else { return }
+    if name != command.name { return }
+    let .For { request, .. } = std.mem.replace(mut x.asked, Asked.Answered) else { return }
+    run(mut request)?
 }
 
 pub fn find_command(commands: Vec<SharedCommand>, name: str) -> Option<SharedCommand> { commands.find { command => command.name == name } }

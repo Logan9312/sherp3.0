@@ -12,7 +12,7 @@ pub struct BoardQueue { priv waiting: std.VecDeque<BoardEvent> = std.VecDeque.ne
 
 /// Blood gives each waiting task its own thread, so a waiting event is queued for whichever handler is already working.
 pub fn handle_in_turn(queue: std.sync.Shared<std.sync.Mutex<BoardQueue>>, move event: BoardEvent, handle: |BoardEvent| -> ()) {
-    let should_drain = std.sync.Shared.with_mutex(queue) { mut turn => turn.join(event.clone()) }
+    let should_drain = std.sync.Shared.with_mutex(queue) { mut turn => turn.join(move event) }
     if !should_drain { return }
     loop {
         let next = std.sync.Shared.with_mutex(queue) { mut turn => turn.next() }

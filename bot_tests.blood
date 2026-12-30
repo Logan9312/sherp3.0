@@ -128,6 +128,7 @@ test "slash commands answer the interaction" {
 test "a command after ? runs once, and other words don't" {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, PostsInMemory } {
         for (message, answer) in [
+            ("anyone want ?pasta today", "pasta!"),
             ("?8ball will it pass", "Yes."),
             ("?help snipe", "**?snipe**: Show recently deleted messages."),
             ("?help <@5>", "There's no command called \\\"<@5>\\\"."),

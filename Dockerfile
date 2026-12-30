@@ -5,8 +5,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates clang curl git libc6-dev lld sqlite3 \
     && rm -rf /var/lib/apt/lists/*
 
-RUN curl -fsSL --retry 5 -o /tmp/install.sh https://raw.githubusercontent.com/anomalyco/blood/5e39bf1df33b6f948a10ad29dc8060682bf0233d/tools/install/install.sh \
-    && sh /tmp/install.sh --version 0.0.26
+RUN curl -fsSL --retry 5 -o /tmp/install.sh https://raw.githubusercontent.com/anomalyco/blood/c3b7430d145ebedb7248e0b92a86780d14c8c211/tools/install/install.sh \
+    && sh /tmp/install.sh --version 0.0.28
 ENV PATH="/root/.blood/bin:${PATH}"
 
 WORKDIR /src

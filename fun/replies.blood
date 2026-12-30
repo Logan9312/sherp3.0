@@ -20,7 +20,8 @@ pub fn Replies.find(x: Replies, message: str) -> Option<view str> from { x } {
 }
 
 priv fn Replies.position(x: Replies, command: str) -> Option<u64> {
-    for byte in std.bytes.of_str(command).view_of() {
+    let bytes: [u8] = command
+    for byte in bytes {
         if std.text.is_ascii_upper(byte) {
             let lowered = std.text.ascii_lower_str(command)
             return x.fixed.index_of_opt(lowered)
@@ -40,8 +41,8 @@ pub fn answer_with_reply(mut request: Request, message: str, replies: Replies) -
 
 pub fn add_replies(mut bot: bloodcord.Commands, replies: Replies) needs { bloodcord.Rest, std.sys.Random } fails { bloodcord.ApiError, bloodcord.BadCommand } {
     bot.route(PASTA) { slash => slash.reply(choose(replies.pastas))? }?
-    for (command, reply) in replies.fixed.entries() {
-        if !command.starts_with("?") { continue }
+    replies.fixed.for_each { command, reply =>
+        if !command.starts_with("?") { return }
         let name = command[1..].clone()
         bot.route(plain_command(name, "Run the $name command.")) { slash => slash.reply(reply)? }?
     }
