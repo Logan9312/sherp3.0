@@ -1,0 +1,182 @@
+namespace sherp
+
+pub const KATTIS_BASE_URL: str = "https://open.kattis.com"
+pub const KATTIS_RANKLIST_URL: str = "https://open.kattis.com/ranklist"
+pub const KATTIS_UALBERTA_URL: str = "https://open.kattis.com/affiliations/ualberta.ca"
+priv const KATTIS_USER_AGENT: str = "KattisLeaderboardBot/1.0"
+priv const MAX_USERNAME_LENGTH: u64 = 64
+
+@derive(Eq, std.Show)
+pub struct KattisProfile {
+    pub username: str,
+    pub display_name: str,
+    pub score_tenths: i64,
+    pub global_rank: Option<i64>,
+}
+
+@derive(Eq, std.Show)
+pub enum KattisFetchError {
+    NotFound,
+    Unavailable { detail: str },
+    Unparseable { detail: str },
+}
+
+pub shareable service KattisProfiles {
+    fn fetch(username: str) -> KattisProfile fails { KattisFetchError };
+}
+
+pub layer HttpKattisProfiles: KattisProfiles needs { http.Client } {
+    fn fetch(username: str) -> KattisProfile fails { KattisFetchError } {
+        let url = kattis_profile_url(username)
+        let options = http.RequestOptions {
+            headers: [("User-Agent", KATTIS_USER_AGENT)],
+            timeout: .Some(http.ClientTimeout { connect_ms: 5_000, headers_ms: 10_000, total_ms: 15_000, idle_ms: 10_000 }),
+        }
+        let response = try { http.Client.get(url, options)? } catch { err => fail .Unavailable { detail: "$err" } }
+        if response.status == 404 { fail .NotFound }
+        if !response.is_ok() { fail .Unavailable { detail: "HTTP ${response.status}" } }
+        let html = try { response.text()? } catch { err => fail .Unparseable { detail: "$err" } }
+        parse_kattis_profile(username, html)?
+    }
+}
+
+pub fn kattis_profile_url(username: str) -> str { "$KATTIS_BASE_URL/users/$username" }
+
+pub fn normalize_kattis_username(raw: str) -> Option<str> {
+    let text = raw.trim()
+    for prefix in [
+        "https://open.kattis.com/users/",
+        "http://open.kattis.com/users/",
+        "open.kattis.com/users/",
+        "/users/",
+    ] {
+        if text.lower().starts_with(prefix) {
+            text = text[prefix.len()..].clone()
+            break
+        }
+    }
+    while text.ends_with("/") { text = text[..text.len() - 1].clone() }
+    if text.is_empty() || text.len() > MAX_USERNAME_LENGTH { return .None }
+    for i in 0..text.len() {
+        if !is_username_byte(text.byte(i)) { return .None }
+    }
+    .Some(text.lower())
+}
+
+priv fn is_username_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.'
+}
+
+pub fn parse_kattis_profile(requested_username: str, html: str) -> KattisProfile fails { KattisFetchError } {
+    let score_text = labeled_value(html, "Score") ?? fail .Unparseable { detail: "missing Score on Kattis profile" }
+    let score_tenths = parse_score_tenths(score_text) ?? fail .Unparseable { detail: "couldn't parse score '$score_text'" }
+    let global_rank = labeled_value(html, "Rank").and_then { move text => parse_positive_int(text) }
+    let canonical = parse_canonical_username(html).and_then { move raw => normalize_kattis_username(raw) } ?? requested_username.lower()
+    let display_name = parse_display_name(html) ?? canonical.clone()
+    KattisProfile { username: canonical, display_name, score_tenths, global_rank }
+}
+
+priv fn parse_canonical_username(html: str) -> Option<str> {
+    let marker = "href=\"/users/"
+    let start = (try html.find(marker)).ok()? + marker.len()
+    let end = (try html.find_from("\"", start)).ok()?
+    .Some(html[start..end].clone())
+}
+
+priv fn parse_display_name(html: str) -> Option<str> {
+    if parse_header_name(html) is .Some(name) { return .Some(name) }
+    parse_title_name(html)
+}
+
+priv fn parse_header_name(html: str) -> Option<str> {
+    let marker = "image_info-text-main-header"
+    let found = (try html.find(marker)).ok()?
+    let open_end = (try html.find_from(">", found)).ok()? + 1
+    let close = (try html.find_from("</span>", open_end)).ok()?
+    let name = decode_html_entities(html[open_end..close].trim())
+    if name.is_empty() { .None } else { .Some(name) }
+}
+
+priv fn parse_title_name(html: str) -> Option<str> {
+    let open = (try html.find("<title>")).ok()? + 7
+    let close = (try html.find_from("</title>", open)).ok()?
+    let title = html[open..close].trim()
+    for suffix in ["&ndash; Kattis", "– Kattis", "- Kattis"] {
+        if (try title.find(suffix)).ok() is .Some(cut) {
+            let name = decode_html_entities(title[..cut].trim())
+            if !name.is_empty() { return .Some(name) }
+        }
+    }
+    .None
+}
+
+priv fn labeled_value(html: str, label: str) -> Option<str> {
+    let needle = ">$label</span>"
+    let at: u64 = 0
+    loop {
+        let found = (try html.find_from(needle, at)).ok()?
+        let after = found + needle.len()
+        let value_marker = "important_text"
+        let value_at = (try html.find_from(value_marker, after)).ok()?
+        if value_at - after < 256 {
+            let open_end = (try html.find_from(">", value_at)).ok()? + 1
+            let close = (try html.find_from("</span>", open_end)).ok()?
+            return .Some(html[open_end..close].trim())
+        }
+        at = after
+    }
+}
+
+pub fn parse_score_tenths(raw: str) -> Option<i64> {
+    let cleaned = raw.trim().replace(",", "")
+    if cleaned.is_empty() { return .None }
+    let parts = cleaned.split(".")
+    if parts.len() > 2 { return .None }
+    let whole = (try std.num.parse_u64(parts[0])).ok()?
+    if whole > 1_000_000_000 { return .None }
+    let tenths: u64 = 0
+    if parts.len() == 2 {
+        let frac = parts[1]
+        if frac.is_empty() { return .None }
+        for i in 0..frac.len() {
+            let b = frac.byte(i)
+            if b < '0' || b > '9' { return .None }
+        }
+        tenths = (frac.byte(0) - '0').to_u64()
+        if frac.len() > 1 && frac.byte(1) >= '5' { tenths += 1 }
+    }
+    .Some((whole * 10 + tenths).to_i64())
+}
+
+priv fn parse_positive_int(raw: str) -> Option<i64> {
+    let cleaned = raw.trim().replace(",", "")
+    let value = (try std.num.parse_u64(cleaned)).ok()?
+    if value == 0 || value > 1_000_000_000 { .None } else { .Some(value.to_i64()) }
+}
+
+priv fn decode_html_entities(text: str) -> str {
+    text
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ")
+}
+
+pub fn format_kattis_score(score_tenths: i64) -> str {
+    let negative = score_tenths < 0
+    let abs_tenths = score_tenths.abs()
+    let whole = "${abs_tenths / 10}"
+    let frac = abs_tenths % 10
+    let out = if negative { "-" } else { "" }
+    for i in 0..whole.len() {
+        if i > 0 && (whole.len() - i) % 3 == 0 { out.push(",") }
+        out.push(whole[i..i + 1])
+    }
+    "$out.$frac"
+}
+
+pub fn format_kattis_gain(gain_tenths: i64) -> str { "+${format_kattis_score(std.num.max(gain_tenths, 0i64))}" }

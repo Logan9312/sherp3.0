@@ -28,15 +28,55 @@ priv const BY_CATEGORY: bloodcord.Command<CategoryQuery> = bloodcord.Command {
     options: CategoryQuery.options(category: .{ description: "Prolem category like dp, graph etc" }),
 }
 
-priv const RANK: bloodcord.Command<()> = bloodcord.Command {
-    name: "rank",
-    description: "Get the url to the kattis ranklist",
-    options: bloodcord.no_options(),
-}
-
 priv const CONTESTS: bloodcord.Command<()> = bloodcord.Command {
     name: "contests",
     description: "Get a list of kattis contests",
+    options: bloodcord.no_options(),
+}
+
+@derive(bloodcord.Options)
+priv struct LinkQuery { username: str }
+
+priv const KATTIS_LINK: bloodcord.Command<LinkQuery> = bloodcord.Command {
+    name: "link",
+    description: "Link your Kattis username to your Discord account.",
+    options: LinkQuery.options(username: .{ description: "Your Kattis username (or profile URL)" }),
+}
+
+priv const KATTIS_UNLINK_MODAL: str = "kattis_unlink"
+priv const KATTIS_UNLINK_FIELD: str = "accounts"
+priv const MAX_SELECT_OPTIONS: u64 = 25
+priv const MAX_OPTION_DESCRIPTION_BYTES: u64 = 100
+
+@derive(bloodcord.Options)
+priv struct UnlinkQuery { user: Option<bloodcord.User> }
+
+priv const KATTIS_UNLINK: bloodcord.Command<UnlinkQuery> = bloodcord.Command {
+    name: "unlink",
+    description: "Unlink one or more Kattis accounts.",
+    options: UnlinkQuery.options(
+        user: .{ description: "Another member to unlink (moderators only)" },
+    ),
+}
+
+@derive(Copy, bloodcord.Options)
+priv struct KattisLeaderboardQuery { period: Option<KattisPeriod> }
+
+priv const KATTIS_LEADERBOARD: bloodcord.Command<KattisLeaderboardQuery> = bloodcord.Command {
+    name: "leaderboard",
+    description: "Show the top 10 of the server Kattis leaderboard.",
+    options: KattisLeaderboardQuery.options(period: .{
+        description: "All-time score or points gained this week",
+        choices: KattisPeriod.choices(
+            all_time: .{ name: "All-time" },
+            weekly: .{ name: "This week" },
+        ),
+    }),
+}
+
+priv const KATTIS_RANK: bloodcord.Command<()> = bloodcord.Command {
+    name: "rank",
+    description: "Privately show your Kattis rank, score, and weekly gain.",
     options: bloodcord.no_options(),
 }
 
@@ -47,6 +87,8 @@ priv struct Links { book: str }
 priv struct Problems { easy: Vec<str>, medium: Vec<str>, hard: Vec<str> }
 
 pub struct Kattis { pub book: str, pub by_difficulty: Vec<Vec<str>>, pub by_category: Map<str, Vec<str>> }
+
+bundle KattisNeeds = { bloodcord.Rest, KattisStore, KattisProfiles, Members, std.sys.Clock, std.sys.Random, std.Log }
 
 pub fn Kattis.load() -> Kattis needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let Problems { easy, medium, hard } = read_json<Problems>("data/problems.json")?
@@ -60,14 +102,220 @@ pub fn Kattis.load() -> Kattis needs { std.sys.Fs } fails { std.sys.IoError, std
     }
 }
 
-pub fn add_kattis(mut bot: bloodcord.Commands, kattis: Kattis) needs { bloodcord.Rest, std.sys.Random } fails { bloodcord.ApiError, bloodcord.BadCommand } {
+pub fn add_kattis(mut bot: bloodcord.Commands, kattis: Kattis) needs { KattisNeeds } fails { bloodcord.ApiError, bloodcord.BadCommand } {
     bot.group(KATTIS_GROUP) { group =>
         group.route(BOOK) { slash => slash.reply(kattis.book)? }?
         group.route(problem_command()) { slash => slash.reply(kattis.problem(slash.options.difficulty))? }?
         group.route(BY_CATEGORY) { slash => slash.reply(kattis.problem_about(slash.options.category))? }?
-        group.route(RANK) { slash => slash.reply("https://open.kattis.com/ranklist")? }?
         group.route(CONTESTS) { slash => slash.reply("https://open.kattis.com/problem-sources/")? }?
+        group.route(KATTIS_LINK) { slash => link_kattis(slash)? }?
+        group.route(KATTIS_UNLINK) { slash => unlink_kattis(slash)? }?
+        group.route(KATTIS_LEADERBOARD) { slash => show_kattis_leaderboard(slash)? }?
+        group.route(KATTIS_RANK) { slash => show_kattis_rank(slash)? }?
     }
+    bot.component(KATTIS_LEADERBOARD_BUTTON) { click => switch_kattis_leaderboard(click)? }
+    bot.modal(KATTIS_UNLINK_MODAL) { submit => submit_unlink_kattis(submit)? }
+}
+
+priv fn link_kattis(slash: bloodcord.SlashCommand<LinkQuery>) needs { KattisNeeds } fails { bloodcord.ApiError } {
+    let .Some(guild) = slash.interaction.guild_id else {
+        return slash.interaction.reply_privately("Kattis leaderboards only work in a server.")?
+    }
+    let .Some(user) = slash.interaction.sender() else { return }
+    let .Some(username) = normalize_kattis_username(slash.options.username) else {
+        return slash.interaction.reply_privately("That doesn't look like a Kattis username. Pass the handle from `open.kattis.com/users/<username>`.")?
+    }
+    slash.interaction.defer_reply([.Ephemeral])?
+    let profile = try { KattisProfiles.fetch(username)? } catch {
+        KattisFetchError.NotFound => return finish_private(slash.interaction, "I couldn't find a Kattis user named `$username`.")?,
+        KattisFetchError.Unavailable { detail } => {
+            std.Log.warn("couldn't fetch Kattis profile for $username: $detail")
+            return finish_private(slash.interaction, "Couldn't reach Kattis right now. Try again in a bit.")?
+        },
+        KattisFetchError.Unparseable { detail } => {
+            std.Log.warn("couldn't read Kattis profile for $username: $detail")
+            return finish_private(slash.interaction, "Couldn't read that Kattis profile right now. Try again in a bit.")?
+        },
+    }
+    try { KattisStore.link(guild, user.id, profile, now_unix_secs())? } catch {
+        err => {
+            std.Log.error("couldn't save Kattis link: $err")
+            return finish_private(slash.interaction, "The Kattis leaderboard is unavailable.")?
+        },
+    }
+    let message = "Linked your account to **[${escape_markdown(profile.display_name)}](${kattis_profile_url(profile.username)})** (`${profile.username}`) — score **${format_kattis_score(profile.score_tenths)} pts**"
+    if profile.global_rank is .Some(rank) { message.push(" (global #${format_rank_number(rank)})") }
+    message.push(".")
+    finish_private(slash.interaction, message)?
+}
+
+priv fn unlink_kattis(slash: bloodcord.SlashCommand<UnlinkQuery>) needs { KattisNeeds } fails { bloodcord.ApiError } {
+    let .Some(guild) = slash.interaction.guild_id else {
+        return slash.interaction.reply_privately("Kattis leaderboards only work in a server.")?
+    }
+    let .Some(caller) = slash.interaction.sender() else { return }
+    let target = if slash.options.user is .Some(other) { other.id } else { caller.id }
+    if target != caller.id && !can_moderate(slash.interaction) {
+        return slash.interaction.reply_privately("Only moderators can unlink someone else.")?
+    }
+    let .Some(all_entries) = load_kattis_entries(guild) else {
+        return slash.interaction.reply_privately("The Kattis leaderboard is unavailable.")?
+    }
+    let linked = all_entries.filter({ entry => entry.user == target })
+    if linked.is_empty() {
+        let content = if target == caller.id {
+            "You don't have any Kattis accounts linked."
+        } else {
+            "${member_label(guild, target)} doesn't have any Kattis accounts linked."
+        }
+        return slash.interaction.respond(bloodcord.MessageCreate {
+            content,
+            flags: .Some(bloodcord.Flags.of([.Ephemeral])),
+            allowed_mentions: .Some(bloodcord.AllowedMentions {}),
+        })?
+    }
+    let count = std.num.min(linked.len(), MAX_SELECT_OPTIONS)
+    let options: Vec<bloodcord.SelectOption> = [
+        bloodcord.SelectOption {
+            label: linked[i].username.clone(),
+            value: linked[i].username.clone(),
+            description: option_description(linked[i]),
+            default: if count == 1 { .Some(true) } else { .None },
+        }
+        for i in 0..count
+    ]
+    slash.interaction.show_modal(bloodcord.Modal {
+        custom_id: "$KATTIS_UNLINK_MODAL:${target.value}",
+        title: "Unlink Kattis Accounts",
+        components: [
+            .Label(bloodcord.Label {
+                label: "Accounts to unlink",
+                description: "Choose one or more linked Kattis accounts to remove.",
+                component: .StringSelect(bloodcord.StringSelect {
+                    custom_id: KATTIS_UNLINK_FIELD,
+                    placeholder: "Select Kattis accounts…",
+                    min_values: .Some(1),
+                    max_values: .Some(count.to_i64()),
+                    required: .Some(true),
+                    options,
+                }),
+            }),
+        ],
+    })?
+}
+
+priv fn submit_unlink_kattis(submit: bloodcord.ModalSubmit) needs { KattisNeeds } fails { bloodcord.ApiError } {
+    let .Some(guild) = submit.interaction.guild_id else {
+        return submit.interaction.reply_privately("Kattis leaderboards only work in a server.")?
+    }
+    let .Some(caller) = submit.interaction.sender() else { return }
+    let .Some(target_value) = (try std.num.parse_u64(submit.argument)).ok() else {
+        return submit.interaction.reply_privately("Couldn't tell which member to unlink.")?
+    }
+    let target = bloodcord.UserId { value: target_value }
+    if target != caller.id && !can_moderate(submit.interaction) {
+        return submit.interaction.reply_privately("Only moderators can unlink someone else.")?
+    }
+    let chosen = submit.values(KATTIS_UNLINK_FIELD) ?? []
+    let removed = try { KattisStore.unlink(guild, target, chosen)? } catch {
+        err => {
+            std.Log.error("couldn't remove Kattis link: $err")
+            return submit.interaction.reply_privately("The Kattis leaderboard is unavailable.")?
+        },
+    }
+    let content = if removed.is_empty() {
+        if target == caller.id {
+            "Those Kattis accounts are already unlinked."
+        } else {
+            "Those Kattis accounts are already unlinked from ${member_label(guild, target)}."
+        }
+    } else {
+        let names = std.text.join(["`$name`" for name in removed], ", ")
+        if target == caller.id {
+            "Unlinked $names from your account."
+        } else {
+            "Unlinked $names from ${member_label(guild, target)}."
+        }
+    }
+    submit.interaction.respond(bloodcord.MessageCreate {
+        content,
+        flags: .Some(bloodcord.Flags.of([.Ephemeral])),
+        allowed_mentions: .Some(bloodcord.AllowedMentions {}),
+    })?
+}
+
+priv fn option_description(entry: KattisEntry) -> str {
+    let text = "${entry.display_name} — ${format_kattis_score(entry.score_tenths)} pts"
+    if text.len() <= MAX_OPTION_DESCRIPTION_BYTES { return text }
+    let cut = text.floor_char_boundary(MAX_OPTION_DESCRIPTION_BYTES - 3)
+    "${text[..cut]}..."
+}
+
+priv fn show_kattis_leaderboard(slash: bloodcord.SlashCommand<KattisLeaderboardQuery>) needs { KattisNeeds } fails { bloodcord.ApiError } {
+    let .Some(guild) = slash.interaction.guild_id else {
+        return slash.interaction.reply_privately("Kattis leaderboards only work in a server.")?
+    }
+    let .Some(entries) = load_kattis_entries(guild) else {
+        return slash.interaction.reply_privately("The Kattis leaderboard is unavailable.")?
+    }
+    let period = slash.options.period ?? .AllTime
+    slash.interaction.respond(bloodcord.MessageCreate {
+        embeds: [kattis_leaderboard_embed(guild, entries, period)],
+        components: kattis_leaderboard_components(period),
+    })?
+}
+
+priv fn switch_kattis_leaderboard(click: bloodcord.ComponentUse) needs { KattisNeeds } fails { bloodcord.ApiError } {
+    let .Some(guild) = click.interaction.guild_id else {
+        return click.interaction.reply_privately("Kattis leaderboards only work in a server.")?
+    }
+    let .Some(entries) = load_kattis_entries(guild) else {
+        return click.interaction.reply_privately("The Kattis leaderboard is unavailable.")?
+    }
+    let period = if click.argument == "weekly" { KattisPeriod.Weekly } else { KattisPeriod.AllTime }
+    click.interaction.update_message(bloodcord.MessageEdit {
+        embeds: .Set([kattis_leaderboard_embed(guild, entries, period)]),
+        components: .Set(kattis_leaderboard_components(period)),
+    })?
+}
+
+priv fn show_kattis_rank(slash: bloodcord.SlashCommand<()>) needs { KattisNeeds } fails { bloodcord.ApiError } {
+    let .Some(guild) = slash.interaction.guild_id else {
+        return slash.interaction.reply_privately("Kattis leaderboards only work in a server.")?
+    }
+    let .Some(user) = slash.interaction.sender() else { return }
+    let .Some(entries) = load_kattis_entries(guild) else {
+        return slash.interaction.reply_privately("The Kattis leaderboard is unavailable.")?
+    }
+    let .Some(embed) = kattis_rank_embed(guild, entries, user.id) else {
+        return slash.interaction.reply_privately("You haven't linked a Kattis account yet. Use `/kattis link <username>` first.")?
+    }
+    slash.interaction.respond(bloodcord.MessageCreate {
+        embeds: [embed],
+        flags: .Some(bloodcord.Flags.of([.Ephemeral])),
+    })?
+}
+
+priv fn load_kattis_entries(guild: bloodcord.GuildId) -> Option<Vec<KattisEntry>> needs { KattisStore, std.sys.Clock, std.Log } {
+    try { .Some(KattisStore.entries(guild, week_start_secs(now_unix_secs()))?) } catch {
+        err => {
+            std.Log.error("couldn't read the Kattis leaderboard: $err")
+            .None
+        },
+    }
+}
+
+priv fn finish_private(interaction: bloodcord.Interaction, content: str) needs { bloodcord.Rest } fails { bloodcord.ApiError } {
+    let _ = interaction.edit_reply(bloodcord.MessageEdit {
+        content: .Set(content.clone()),
+        allowed_mentions: .Set(bloodcord.AllowedMentions {}),
+    })?
+}
+
+priv fn can_moderate(interaction: bloodcord.Interaction) -> bool {
+    let .Some(member) = interaction.member else { return false }
+    let .Some(perms) = member.permissions else { return false }
+    perms.has(.Administrator) || perms.has(.ManageGuild) || perms.has(.ModerateMembers) || perms.has(.KickMembers) || perms.has(.BanMembers)
 }
 
 priv fn Kattis.problem(x: Kattis, difficulty: i64) -> str needs { std.sys.Random } {

@@ -117,6 +117,7 @@ priv fn prepare_database(mut db: sqlite.Database) needs { sqlite.Native } fails 
     db.run("PRAGMA journal_mode = WAL", [])?
     db.run("PRAGMA synchronous = FULL", [])?
     SCHEMA.run(mut db, ())?
+    prepare_kattis_database(mut db)?
 }
 
 pub fn close_database(move shared: std.sync.Shared<std.sync.Mutex<sqlite.Database>>) needs { sqlite.Native } {

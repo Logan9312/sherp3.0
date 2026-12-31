@@ -12,14 +12,17 @@ pub fn main() fails {
         defer bot.close()
         provide {
             bloodcord.Live(bot, .{ extra_intents: [.GuildMembers, .MessageContent] }), http.Client.Reactor(http.ClientReactorConfig { idle_pool_timeout_ms: KEEP_CONNECTIONS_MS }), bloodcord.Cached(.{}), InOrder, MembersInMemory, MessagesInMemory, VitalsInMemory,
-            CoursesOnDisk(COURSE_FILE.clone()), RecentSnipes, HttpDownloads,
+            CoursesOnDisk(COURSE_FILE.clone()), RecentSnipes, HttpDownloads, HttpKattisProfiles,
         } {
             match move open_saved_boards(sherp.settings.database) {
                 .Some(database) => {
                     defer close_database(move database)
-                    provide { Sqlite(database), SqliteScores(database), SavedLeaderboards(sherp.settings.boards()) } { run(sherp)? }
+                    provide {
+                        Sqlite(database), SqliteScores(database), SqliteKattis(database), SavedLeaderboards(sherp.settings.boards()),
+                        KattisRefresh(KATTIS_INITIAL_DELAY_NS, KATTIS_REFRESH_INTERVAL_NS, KATTIS_FETCH_SPACING_NS),
+                    } { run(sherp)? }
                 },
-                .None => provide { PostsInMemory, NoLeaderboards } { run(sherp)? },
+                .None => provide { PostsInMemory, NoLeaderboards, NoKattisStore } { run(sherp)? },
             }
         }
     }
@@ -39,7 +42,7 @@ priv fn open_saved_boards(path: str) -> Option<std.sync.Shared<std.sync.Mutex<sq
 }
 
 priv fn run(sherp: Sherp)
-    needs { bloodcord.Host, bloodcord.Gateway, BoardNeeds, Leaderboards, Courses, RecentMessages, Snipes, Downloads, Vitals }
+    needs { bloodcord.Host, bloodcord.Gateway, BoardNeeds, KattisNeeds, Leaderboards, Courses, RecentMessages, Snipes, Downloads, Vitals }
     fails { std.sys.IoError, bloodcord.GatewayError } {
     provide { Bot(sherp) } {
         publish_commands()
