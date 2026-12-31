@@ -31,6 +31,10 @@ priv layer NoCourses: Courses {
     fn reply(_detail: CourseDetail, department: str, course: str) -> str { "No course ${std.text.trim(department)} $course" }
 }
 
+priv layer NoKattisProfiles: KattisProfiles {
+    fn fetch(_username: str) -> KattisProfile fails { KattisFetchError } { fail .NotFound }
+}
+
 priv fn person(id: u64, name: str) -> str {
     "{\"id\":\"$id\",\"username\":\"$name\",\"discriminator\":\"0\",\"global_name\":null,\"avatar\":null}"
 }
@@ -79,7 +83,7 @@ priv fn play(events: Vec<(str, str)>, replies: Map<str, str>) -> Vec<Call>
     defer std.sync.Channel.release(move calls)
     provide {
         FakeDiscord(calls, replies), FakeGateway(events), bloodcord.Cached(.{}), InOrder, MembersInMemory, MessagesInMemory, VitalsInMemory,
-        NoLeaderboards, NoCourses, RecentSnipes, NoDownloads, Bot(Sherp { settings: test_settings(), content: test_content() }),
+        NoLeaderboards, NoCourses, NoKattisStore, NoKattisProfiles, RecentSnipes, NoDownloads, Bot(Sherp { settings: test_settings(), content: test_content() }),
     } {
         bloodcord.run()?
     }

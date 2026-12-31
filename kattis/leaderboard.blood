@@ -1,0 +1,205 @@
+namespace sherp
+
+priv const KATTIS_COLOR: i64 = 0xf29f05
+pub const KATTIS_LEADERBOARD_BUTTON: str = "kattis_lb"
+
+@derive(Copy, bloodcord.OptionType, Eq, std.Show)
+pub enum KattisPeriod { AllTime, Weekly }
+
+@derive(Eq, std.Show)
+pub struct RankedKattis { pub entry: KattisEntry, pub rank: u64 }
+
+pub fn rank_kattis_all_time(entries: Vec<KattisEntry>) -> Vec<RankedKattis> {
+    let ordered = entries.clone()
+    ordered.sort_by({ a, b =>
+        if a.score_tenths != b.score_tenths { std.Ord.cmp(b.score_tenths, a.score_tenths) }
+        else if a.user.value != b.user.value { std.Ord.cmp(a.user.value, b.user.value) }
+        else { std.Ord.cmp(a.username, b.username) }
+    })
+    assign_ranks(ordered, { a, b => a.score_tenths == b.score_tenths })
+}
+
+pub fn rank_kattis_weekly(entries: Vec<KattisEntry>) -> Vec<RankedKattis> {
+    let gained = entries.filter({ entry => entry.weekly_gain_tenths > 0 })
+    gained.sort_by({ a, b =>
+        if a.weekly_gain_tenths != b.weekly_gain_tenths { std.Ord.cmp(b.weekly_gain_tenths, a.weekly_gain_tenths) }
+        else if a.score_tenths != b.score_tenths { std.Ord.cmp(b.score_tenths, a.score_tenths) }
+        else if a.user.value != b.user.value { std.Ord.cmp(a.user.value, b.user.value) }
+        else { std.Ord.cmp(a.username, b.username) }
+    })
+    assign_ranks(gained, { a, b => a.weekly_gain_tenths == b.weekly_gain_tenths })
+}
+
+priv fn assign_ranks(ordered: Vec<KattisEntry>, tied: |KattisEntry, KattisEntry| -> bool) -> Vec<RankedKattis> {
+    let ranked: Vec<RankedKattis> = Vec.with_capacity<RankedKattis>(ordered.len())
+    let rank_start: u64 = 0
+    for i in 0..ordered.len() {
+        if i > 0 && !tied(ordered[i - 1], ordered[i]) { rank_start = i }
+        ranked.push(RankedKattis { entry: ordered[i].clone(), rank: rank_start + 1 })
+    }
+    ranked
+}
+
+priv fn member_label(guild: bloodcord.GuildId, user: bloodcord.UserId) -> str needs { Members } {
+    match Members.name(guild, user) {
+        .Some(found) => escape_markdown(found),
+        .None => "<@$user>",
+    }
+}
+
+priv fn format_rank_number(rank: i64) -> str {
+    let digits = "${rank.abs()}"
+    let out = if rank < 0 { "-" } else { "" }
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
+
+priv fn kattis_all_time_line(guild: bloodcord.GuildId, item: RankedKattis, me: Option<bloodcord.UserId>) -> str needs { Members } {
+    let name = member_label(guild, item.entry.user)
+    let handle = "[${escape_markdown(item.entry.username)}](${kattis_profile_url(item.entry.username)})"
+    let score = format_kattis_score(item.entry.score_tenths)
+    if me == .Some(item.entry.user) {
+        "**${item.rank}. $name** ($handle) — **$score pts** ← you"
+    } else {
+        "**${item.rank}.** $name ($handle) — $score pts"
+    }
+}
+
+priv fn kattis_weekly_line(guild: bloodcord.GuildId, item: RankedKattis) -> str needs { Members } {
+    let name = member_label(guild, item.entry.user)
+    let handle = "[${escape_markdown(item.entry.username)}](${kattis_profile_url(item.entry.username)})"
+    let gain = format_kattis_gain(item.entry.weekly_gain_tenths)
+    let total = format_kattis_score(item.entry.score_tenths)
+    "**${item.rank}.** $name ($handle) — **$gain** ($total pts)"
+}
+
+pub fn kattis_leaderboard_embed(guild: bloodcord.GuildId, entries: Vec<KattisEntry>, period: KattisPeriod) -> bloodcord.Embed needs { Members } {
+    let (title, description) = match period {
+        .AllTime => {
+            let ranked = rank_kattis_all_time(entries)
+            let body = if ranked.is_empty() {
+                "No linked Kattis accounts yet. Use `/kattis link <username>` to join."
+            } else {
+                let top = std.num.min(ranked.len(), 10)
+                let lines = [kattis_all_time_line(guild, ranked[i], .None) for i in 0..top]
+                "**Top $top** of ${ranked.len()} linked\n\n${std.text.join(lines, "\n")}"
+            }
+            ("Kattis Leaderboard — All-Time", body)
+        },
+        .Weekly => {
+            let ranked = rank_kattis_weekly(entries)
+            let body = if entries.is_empty() {
+                "No linked Kattis accounts yet. Use `/kattis link <username>` to join."
+            } else if ranked.is_empty() {
+                "No points gained yet this week. Solve a problem on Kattis to get on the board!"
+            } else {
+                let top = std.num.min(ranked.len(), 10)
+                let lines = [kattis_weekly_line(guild, ranked[i]) for i in 0..top]
+                "**Top $top** this week\n\n${std.text.join(lines, "\n")}"
+            }
+            ("Kattis Leaderboard — This Week", body)
+        },
+    }
+    bloodcord.Embed {
+        title,
+        color: .Some(KATTIS_COLOR),
+        description,
+        footer: .Some(bloodcord.EmbedFooter {
+            text: "Scores refresh every 2 hours · Weekly gains reset Mondays at midnight · /kattis link",
+        }),
+    }
+}
+
+pub fn kattis_leaderboard_components(period: KattisPeriod) -> Vec<bloodcord.Component> {
+    [
+        .ActionRow(bloodcord.ActionRow {
+            components: [
+                .Button(bloodcord.Button {
+                    custom_id: "$KATTIS_LEADERBOARD_BUTTON:all_time",
+                    style: if period == .AllTime { .Primary } else { .Secondary },
+                    label: "All-time",
+                    disabled: .Some(period == .AllTime),
+                }),
+                .Button(bloodcord.Button {
+                    custom_id: "$KATTIS_LEADERBOARD_BUTTON:weekly",
+                    style: if period == .Weekly { .Primary } else { .Secondary },
+                    label: "This week",
+                    disabled: .Some(period == .Weekly),
+                }),
+                .Button(bloodcord.Button {
+                    style: .Link,
+                    label: "Global ranklist",
+                    url: .Some(KATTIS_RANKLIST_URL),
+                }),
+                .Button(bloodcord.Button {
+                    style: .Link,
+                    label: "UAlberta",
+                    url: .Some(KATTIS_UALBERTA_URL),
+                }),
+            ],
+        }),
+    ]
+}
+
+pub fn kattis_rank_embed(guild: bloodcord.GuildId, entries: Vec<KattisEntry>, user: bloodcord.UserId) -> Option<bloodcord.Embed> needs { Members } {
+    let ranked = rank_kattis_all_time(entries)
+    let mine_indices: Vec<u64> = [i for i in 0..ranked.len() if ranked[i].entry.user == user]
+    if mine_indices.is_empty() { return .None }
+    let weekly_ranked = rank_kattis_weekly(entries)
+    let header = if mine_indices.len() == 1 {
+        single_rank_header(ranked[mine_indices[0]], ranked.len(), weekly_ranked)
+    } else {
+        multi_rank_header(ranked, mine_indices, weekly_ranked)
+    }
+    let anchor = mine_indices[0]
+    let first = if anchor > 5 { anchor - 5 } else { 0 }
+    let last = std.num.min(ranked.len(), anchor + 6)
+    let lines = [kattis_all_time_line(guild, ranked[i], .Some(user)) for i in first..last]
+    .Some(bloodcord.Embed {
+        title: "Your Kattis Rank",
+        color: .Some(KATTIS_COLOR),
+        description: "$header\n\n${std.text.join(lines, "\n")}",
+        footer: .Some(bloodcord.EmbedFooter {
+            text: "Scores refresh every 2 hours · Weekly gains reset Mondays at midnight",
+        }),
+    })
+}
+
+priv fn find_weekly_rank(weekly_ranked: Vec<RankedKattis>, user: bloodcord.UserId, username: str) -> Option<u64> {
+    for item in weekly_ranked {
+        if item.entry.user == user && item.entry.username == username { return .Some(item.rank) }
+    }
+    .None
+}
+
+priv fn single_rank_header(place: RankedKattis, total: u64, weekly_ranked: Vec<RankedKattis>) -> str {
+    let weekly_line = "This week: **${format_kattis_gain(place.entry.weekly_gain_tenths)} pts**"
+    if place.entry.weekly_gain_tenths > 0 {
+        if find_weekly_rank(weekly_ranked, place.entry.user, place.entry.username) is .Some(rank) {
+            weekly_line.push(" (**#$rank** weekly)")
+        }
+    }
+    if place.entry.global_rank is .Some(global_rank) { weekly_line.push(" · Global **#${format_rank_number(global_rank)}**") }
+    let profile_line = "Profile: [${escape_markdown(place.entry.display_name)}](${kattis_profile_url(place.entry.username)}) (`${place.entry.username}`)"
+    "You are **#${place.rank}** of $total with **${format_kattis_score(place.entry.score_tenths)} pts**.\n$weekly_line\n$profile_line"
+}
+
+priv fn multi_rank_header(ranked: Vec<RankedKattis>, indices: Vec<u64>, weekly_ranked: Vec<RankedKattis>) -> str {
+    let lines: Vec<str> = ["Your **${indices.len()}** linked Kattis accounts (out of ${ranked.len()}):"]
+    for idx in indices {
+        let place = ranked[idx]
+        let line = "• **#${place.rank}** — [${escape_markdown(place.entry.display_name)}](${kattis_profile_url(place.entry.username)}) (`${place.entry.username}`) — **${format_kattis_score(place.entry.score_tenths)} pts** (${format_kattis_gain(place.entry.weekly_gain_tenths)} this week"
+        if place.entry.weekly_gain_tenths > 0 {
+            if find_weekly_rank(weekly_ranked, place.entry.user, place.entry.username) is .Some(rank) {
+                line.push(", #$rank weekly")
+            }
+        }
+        line.push(")")
+        if place.entry.global_rank is .Some(global_rank) { line.push(" · Global #${format_rank_number(global_rank)}") }
+        lines.push(line)
+    }
+    std.text.join(lines, "\n")
+}

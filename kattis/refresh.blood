@@ -1,0 +1,60 @@
+namespace sherp
+
+pub const KATTIS_INITIAL_DELAY_NS: u64 = 60_000_000_000
+pub const KATTIS_REFRESH_INTERVAL_NS: u64 = 7_200_000_000_000
+pub const KATTIS_FETCH_SPACING_NS: u64 = 1_000_000_000
+
+pub fn refresh_kattis_scores(stop: std.tasks.CancelToken, spacing_ns: u64) -> u64
+    needs { KattisStore, KattisProfiles, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    let usernames = try { KattisStore.linked_usernames()? } catch {
+        err => {
+            std.Log.error("couldn't list linked Kattis accounts for refresh: $err")
+            return 0
+        },
+    }
+    let updated: u64 = 0
+    for i in 0..usernames.len() {
+        if stop.is_cancelled() { return updated }
+        let username = usernames[i]
+        try {
+            let profile = KattisProfiles.fetch(username)?
+            try {
+                KattisStore.record_profile(profile, now_unix_secs())?
+                updated += 1
+            } catch { err => std.Log.error("couldn't save refreshed Kattis score for $username: $err") }
+        } catch {
+            err => std.Log.warn("couldn't refresh Kattis score for $username: $err"),
+        }
+        if spacing_ns > 0 && i + 1 < usernames.len() && stop.wait_timeout(spacing_ns) { return updated }
+    }
+    updated
+}
+
+priv fn run_kattis_refresh_loop(stop: std.tasks.CancelToken, initial_delay_ns: u64, interval_ns: u64, spacing_ns: u64)
+    needs { KattisStore, KattisProfiles, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    if initial_delay_ns > 0 && stop.wait_timeout(initial_delay_ns) { return }
+    loop {
+        if stop.is_cancelled() { return }
+        let _ = refresh_kattis_scores(stop, spacing_ns)
+        if stop.wait_timeout(interval_ns) { return }
+    }
+}
+
+pub layer KattisRefresh(initial_delay_ns: u64, interval_ns: u64, spacing_ns: u64): bloodcord.Gateway
+    needs { bloodcord.Gateway, KattisStore, KattisProfiles, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    fn listen(handled_events: Vec<str>, sink: std.sync.Channel<bloodcord.Event>) fails { bloodcord.GatewayError } {
+        let stop = std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move stop)
+        scope {
+            let refresher = fork {
+                run_kattis_refresh_loop(stop.token(), initial_delay_ns, interval_ns, spacing_ns)
+            }
+            let listened = try bloodcord.Gateway.listen(handled_events, sink)
+            stop.cancel()
+            std.tasks.Task.join_ok(move refresher)
+            listened?
+        }
+    }
+
+    ..
+}

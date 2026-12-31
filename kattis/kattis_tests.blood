@@ -1,0 +1,388 @@
+namespace sherp
+
+priv const SAMPLE_PROFILE_HTML: str = r#"<!DOCTYPE html>
+<html>
+<head><title>Zac Friggstad &ndash; Kattis, Kattis</title></head>
+<body>
+<div class="image_info-text-horizontal">
+    <a href="/users/friggstad">
+        <span class="image_info-text-main image_info-text-main-header pr-1">
+            Zac Friggstad
+        </span>
+    </a>
+</div>
+<div class="divider_list-flex compact">
+    <div class="divider_list-item divider_list-item-first">
+        <span class="info_label">Rank</span>
+        <span class="important_text">16</span>
+    </div>
+    <div class="divider_list-item">
+        <span class="info_label">Score</span>
+        <span class="important_text">8127.4</span>
+    </div>
+</div>
+</body>
+</html>"#
+
+priv const UNRANKED_PROFILE_HTML: str = r#"<html>
+<head><title>Ada O&#39;Connor &amp; Friends &ndash; Kattis, Kattis</title></head>
+<body>
+<a href="/users/ada-o">
+    <span class="image_info-text-main image_info-text-main-header">Ada O&#39;Connor &amp; Friends</span>
+</a>
+<span class="info_label">Rank</span>
+<span class="important_text">-</span>
+<span class="info_label">Score</span>
+<span class="important_text">0.0</span>
+</body>
+</html>"#
+
+priv layer FakeKattisProfiles(profiles: std.sync.Shared<std.sync.Mutex<Map<str, Result<KattisProfile, KattisFetchError>>>>): KattisProfiles {
+    fn fetch(username: str) -> KattisProfile fails { KattisFetchError } {
+        let found = std.sync.Shared.with_mutex(profiles) { mut table => table.get_cloned(username) }
+        match found {
+            .Some(.Ok(profile)) => profile,
+            .Some(.Err(err)) => fail err,
+            .None => fail .NotFound,
+        }
+    }
+}
+
+priv layer FixedWallClock(unix_secs: i64): std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn sleep(_d: std.time.Duration) { () }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: unix_secs * 1_000_000_000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+}
+
+priv fn kattis_slash(user_id: u64, name: str, data: str, permissions: str = "") -> str {
+    let perms = if permissions == "" { "" } else { ",\"permissions\":\"$permissions\"" }
+    "{\"id\":\"1\",\"application_id\":\"9\",\"type\":2,\"token\":\"t\",\"guild_id\":\"3\",\"channel_id\":\"2\",\"data\":$data,\"member\":{\"user\":${person(user_id, name)},\"roles\":[],\"avatar\":null,\"banner\":null,\"communication_disabled_until\":null,\"nick\":null,\"premium_since\":null$perms}}"
+}
+
+priv fn kattis_component(user_id: u64, custom_id: str) -> str {
+    "{\"id\":\"2\",\"application_id\":\"9\",\"type\":3,\"token\":\"t\",\"guild_id\":\"3\",\"channel_id\":\"2\",\"data\":{\"custom_id\":\"$custom_id\",\"component_type\":2},\"member\":{\"user\":${person(user_id, "ada")},\"roles\":[],\"avatar\":null,\"banner\":null,\"communication_disabled_until\":null,\"nick\":null,\"premium_since\":null}}"
+}
+
+priv fn kattis_modal_submit(user_id: u64, custom_id: str, values: Vec<str>, permissions: str = "") -> str {
+    let perms = if permissions == "" { "" } else { ",\"permissions\":\"$permissions\"" }
+    let encoded = std.json.encode(values)
+    "{\"id\":\"3\",\"application_id\":\"9\",\"type\":5,\"token\":\"t\",\"guild_id\":\"3\",\"channel_id\":\"2\",\"data\":{\"custom_id\":\"$custom_id\",\"components\":[{\"type\":18,\"id\":1,\"component\":{\"type\":3,\"id\":2,\"custom_id\":\"accounts\",\"values\":$encoded}}]},\"member\":{\"user\":${person(user_id, "ada")},\"roles\":[],\"avatar\":null,\"banner\":null,\"communication_disabled_until\":null,\"nick\":null,\"premium_since\":null$perms}}"
+}
+
+priv fn play_kattis(events: Vec<(str, str)>, replies: Map<str, str>) -> Vec<Call>
+    needs { KattisStore, KattisProfiles, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } fails { bloodcord.GatewayError } {
+    let calls = std.sync.Channel.new<Call>(0)
+    defer std.sync.Channel.release(move calls)
+    provide {
+        FakeDiscord(calls, replies), FakeGateway(events), bloodcord.Cached(.{}), InOrder, MembersInMemory, MessagesInMemory, VitalsInMemory,
+        NoLeaderboards, NoCourses, PostsInMemory, RecentSnipes, NoDownloads, Bot(Sherp { settings: test_settings(), content: test_content() }),
+    } {
+        bloodcord.run()?
+    }
+    drained(calls)
+}
+
+test "Kattis usernames accept handles and profile URLs and reject invalid input" {
+    assert normalize_kattis_username("Friggstad") == .Some("friggstad")
+    assert normalize_kattis_username("  hung-nguyen_the.1  ") == .Some("hung-nguyen_the.1")
+    assert normalize_kattis_username("https://open.kattis.com/users/Friggstad/") == .Some("friggstad")
+    assert normalize_kattis_username("http://open.kattis.com/users/Alice") == .Some("alice")
+    assert normalize_kattis_username("/users/bob") == .Some("bob")
+    for bad in ["", "   ", "bad user", "user?x=1", "../etc", "a/b"] {
+        assert normalize_kattis_username(bad) == .None
+    }
+}
+
+test "Kattis profile HTML is parsed for display name, score, and optional global rank" {
+    let ranked = parse_kattis_profile("Friggstad", SAMPLE_PROFILE_HTML)?
+    assert ranked == KattisProfile {
+        username: "friggstad",
+        display_name: "Zac Friggstad",
+        score_tenths: 81274,
+        global_rank: .Some(16),
+    }
+
+    let unranked = parse_kattis_profile("ada-o", UNRANKED_PROFILE_HTML)?
+    assert unranked == KattisProfile {
+        username: "ada-o",
+        display_name: "Ada O'Connor & Friends",
+        score_tenths: 0,
+        global_rank: .None,
+    }
+
+    let missing = try parse_kattis_profile("broken", "<html><body>Nothing here</body></html>")
+    assert missing is .Err(KattisFetchError.Unparseable { .. })
+}
+
+test "Kattis scores parse decimals and format with thousands separators" {
+    assert parse_score_tenths("0") == .Some(0)
+    assert parse_score_tenths("8127.4") == .Some(81274)
+    assert parse_score_tenths("8,127.4") == .Some(81274)
+    assert parse_score_tenths("12.35") == .Some(124)
+    assert parse_score_tenths("abc") == .None
+    assert parse_score_tenths("1.2.3") == .None
+
+    assert format_kattis_score(0) == "0.0"
+    assert format_kattis_score(5) == "0.5"
+    assert format_kattis_score(81274) == "8,127.4"
+    assert format_kattis_score(12345678) == "1,234,567.8"
+    assert format_kattis_gain(182) == "+18.2"
+    assert format_kattis_gain(0) == "+0.0"
+    assert format_kattis_gain(-45) == "+0.0"
+}
+
+test "the week starts on Monday at midnight in Alberta" {
+    let monday_utc = 1_798_416_000i64
+    let monday = monday_utc + 6 * 3600
+    assert week_start_secs(monday) == monday
+    assert week_start_secs(monday + 3661) == monday
+    assert week_start_secs(monday + SECONDS_PER_WEEK - 1) == monday
+    assert week_start_secs(monday + SECONDS_PER_WEEK) == monday + SECONDS_PER_WEEK
+    assert week_start_secs(monday - 1) == monday - SECONDS_PER_WEEK
+    assert week_start_secs(monday_utc) == monday - SECONDS_PER_WEEK
+    assert week_start_secs(0) == -3 * SECONDS_PER_DAY + 6 * 3600
+}
+
+test "Kattis store allows many-to-many links and computes weekly gains accurately" {
+    provide { std.sys.SystemFs, sqlite.Native } {
+        let database = open_database(":memory:")?
+        defer close_database(move database)
+        let monday = 1_798_437_600i64
+        provide { SqliteKattis(database) } {
+            let alice = KattisProfile { username: "alice", display_name: "Alice", score_tenths: 1000, global_rank: .Some(500) }
+            let alice_alt = KattisProfile { username: "alice-alt", display_name: "Alice Alt", score_tenths: 500, global_rank: .None }
+            let bob = KattisProfile { username: "bob", display_name: "Bob", score_tenths: 2000, global_rank: .Some(300) }
+            let carol = KattisProfile { username: "carol", display_name: "Carol", score_tenths: 3005, global_rank: .Some(150) }
+
+            KattisStore.link(GUILD, person_id(10), alice, monday - 86400)?
+            KattisStore.link(GUILD, person_id(10), alice_alt, monday - 86400)?
+            KattisStore.link(GUILD, person_id(11), alice, monday - 3600)?
+
+            KattisStore.record_profile(KattisProfile { score_tenths: 1200, ..alice.clone() }, monday - 60)?
+            KattisStore.link(GUILD, person_id(12), carol, monday - 120)?
+
+            KattisStore.link(GUILD, person_id(11), bob, monday + 3600)?
+            KattisStore.record_profile(KattisProfile { score_tenths: 1355, global_rank: .Some(450), ..alice.clone() }, monday + 7200)?
+            KattisStore.record_profile(KattisProfile { score_tenths: 2143, global_rank: .Some(280), ..bob.clone() }, monday + 7200)?
+            KattisStore.record_profile(KattisProfile { score_tenths: 2998, ..carol.clone() }, monday + 7200)?
+
+            let entries = KattisStore.entries(GUILD, monday)?
+            assert entries == [
+                KattisEntry { user: person_id(10), username: "alice", display_name: "Alice", score_tenths: 1355, weekly_gain_tenths: 155, global_rank: .Some(450) },
+                KattisEntry { user: person_id(10), username: "alice-alt", display_name: "Alice Alt", score_tenths: 500, weekly_gain_tenths: 0, global_rank: .None },
+                KattisEntry { user: person_id(11), username: "alice", display_name: "Alice", score_tenths: 1355, weekly_gain_tenths: 155, global_rank: .Some(450) },
+                KattisEntry { user: person_id(11), username: "bob", display_name: "Bob", score_tenths: 2143, weekly_gain_tenths: 143, global_rank: .Some(280) },
+                KattisEntry { user: person_id(12), username: "carol", display_name: "Carol", score_tenths: 2998, weekly_gain_tenths: 0, global_rank: .Some(150) },
+            ]
+
+            assert KattisStore.linked_usernames()? == ["alice", "alice-alt", "bob", "carol"]
+            assert KattisStore.unlink(GUILD, person_id(10), ["alice-alt"])? == ["alice-alt"]
+            assert KattisStore.unlink(GUILD, person_id(10), ["alice-alt"])? == []
+            assert KattisStore.unlink(GUILD, person_id(11), ["alice", "bob"])? == ["alice", "bob"]
+            assert KattisStore.linked_usernames()? == ["alice", "carol"]
+        }
+    }
+}
+
+priv fn weekly_gain(user: u64, week_start: i64) -> i64 needs { KattisStore } fails { sqlite.Error } {
+    KattisStore.entries(GUILD, week_start)?.filter({ entry => entry.user == person_id(user) })[0].weekly_gain_tenths
+}
+
+test "weekly gains only count points earned since the current link" {
+    provide { std.sys.SystemFs, sqlite.Native } {
+        let database = open_database(":memory:")?
+        defer close_database(move database)
+        let monday = 1_798_437_600i64
+        let alice = KattisProfile { username: "alice", display_name: "Alice", score_tenths: 1000, global_rank: .None }
+        provide { SqliteKattis(database) } {
+            KattisStore.link(GUILD, person_id(10), alice, monday - 10 * SECONDS_PER_WEEK)?
+            assert KattisStore.unlink(GUILD, person_id(10), ["alice"])? == ["alice"]
+
+            KattisStore.link(GUILD, person_id(10), KattisProfile { score_tenths: 9000, ..alice.clone() }, monday + 3600)?
+            assert weekly_gain(10, monday)? == 0
+
+            KattisStore.record_profile(KattisProfile { score_tenths: 9100, ..alice.clone() }, monday + 7200)?
+            assert weekly_gain(10, monday)? == 100
+
+            KattisStore.link(GUILD, person_id(10), KattisProfile { score_tenths: 9150, ..alice.clone() }, monday + 10800)?
+            assert weekly_gain(10, monday)? == 150
+
+            KattisStore.link(GUILD, person_id(11), KattisProfile { score_tenths: 9150, ..alice.clone() }, monday + 10800)?
+            KattisStore.record_profile(KattisProfile { score_tenths: 9170, ..alice.clone() }, monday + 14400)?
+            assert weekly_gain(10, monday)? == 170
+            assert weekly_gain(11, monday)? == 20
+        }
+    }
+}
+
+test "Kattis leaderboard and rank embeds rank ties, weekly gains, and surrounding members" {
+    provide { MembersInMemory } {
+        let entries: Vec<KattisEntry> = [
+            KattisEntry { user: person_id(1), username: "u1", display_name: "U1", score_tenths: 5000, weekly_gain_tenths: 0, global_rank: .Some(50) },
+            KattisEntry { user: person_id(2), username: "u2", display_name: "U2", score_tenths: 2500, weekly_gain_tenths: 125, global_rank: .Some(200) },
+            KattisEntry { user: person_id(3), username: "u3", display_name: "U3", score_tenths: 2500, weekly_gain_tenths: 300, global_rank: .None },
+        ]
+
+        let all_time = rank_kattis_all_time(entries)
+        assert [item.rank for item in all_time] == [1, 2, 2]
+        assert [item.entry.user for item in all_time] == [person_id(1), person_id(2), person_id(3)]
+
+        let weekly = rank_kattis_weekly(entries)
+        assert weekly.len() == 2
+        assert [item.entry.username.clone() for item in weekly] == ["u3", "u2"]
+
+        let lb_all = kattis_leaderboard_embed(GUILD, entries, .AllTime)
+        assert lb_all.title == "Kattis Leaderboard — All-Time"
+        assert lb_all.description.contains("500.0 pts") && lb_all.description.contains("[u1](https://open.kattis.com/users/u1)")
+
+        let lb_week = kattis_leaderboard_embed(GUILD, entries, .Weekly)
+        assert lb_week.title == "Kattis Leaderboard — This Week"
+        assert lb_week.description.contains("**+30.0**") && !lb_week.description.contains("u1")
+
+        let .Some(rank) = kattis_rank_embed(GUILD, entries, person_id(2)) else { assert false; return }
+        assert rank.description.contains("You are **#2** of 3 with **250.0 pts**.")
+        assert rank.description.contains("**+12.5 pts** (**#2** weekly) · Global **#200**")
+        assert rank.description.contains("← you")
+        assert kattis_rank_embed(GUILD, entries, person_id(99)) == .None
+
+        let multi = entries.clone()
+        multi.push(KattisEntry { user: person_id(2), username: "u2-alt", display_name: "U2 Alt", score_tenths: 1000, weekly_gain_tenths: 50, global_rank: .None })
+        let .Some(multi_rank) = kattis_rank_embed(GUILD, multi, person_id(2)) else { assert false; return }
+        assert multi_rank.description.contains("Your **2** linked Kattis accounts")
+        assert multi_rank.description.contains("`u2`") && multi_rank.description.contains("`u2-alt`")
+    }
+}
+
+test "Kattis slash commands link, rank, switch leaderboard tabs, and enforce mod unlink" {
+    let monday = 1_798_437_600i64
+    let map = Map.new<str, Result<KattisProfile, KattisFetchError>>()
+    map.insert("friggstad", .Ok(KattisProfile { username: "friggstad", display_name: "Zac Friggstad", score_tenths: 81274, global_rank: .Some(16) }))
+    map.insert("ada-alt", .Ok(KattisProfile { username: "ada-alt", display_name: "Ada Alt", score_tenths: 420, global_rank: .None }))
+    let profiles = std.sync.Shared.new_mutex<Map<str, Result<KattisProfile, KattisFetchError>>>(move map)
+    defer std.sync.Shared.release_mutex(move profiles)
+
+    provide { std.sys.SystemFs, std.sys.Random.Live, sqlite.Native, std.tasks.PoolTasks, std.Log.Null, FixedWallClock(monday + 100) } {
+        let database = open_database(":memory:")?
+        defer close_database(move database)
+        let replies = no_replies()
+        replies.insert("Method.Patch /webhooks/9/t/messages/@original", message_json(50, "ok"))
+
+        provide { SqliteKattis(database), FakeKattisProfiles(profiles) } {
+            let link_data = r#"{"id":"1","name":"kattis","type":1,"options":[{"name":"link","type":1,"options":[{"name":"username","type":3,"value":"Friggstad"}]}]}"#
+            let link_alt = r#"{"id":"1","name":"kattis","type":1,"options":[{"name":"link","type":1,"options":[{"name":"username","type":3,"value":"ada-alt"}]}]}"#
+            let link_calls = play_kattis([("INTERACTION_CREATE", kattis_slash(5, "ada", link_data))], replies)?
+            assert [call.path.clone() for call in link_calls] == ["/interactions/1/t/callback", "/webhooks/9/t/messages/@original"]
+            assert link_calls[0].body.contains("\"flags\":64")
+            assert link_calls[1].body.contains("8,127.4 pts") && link_calls[1].body.contains("global #16")
+            let alt_calls = play_kattis([("INTERACTION_CREATE", kattis_slash(5, "ada", link_alt))], replies)?
+            assert alt_calls[1].body.contains("42.0 pts")
+
+            let shared_calls = play_kattis([("INTERACTION_CREATE", kattis_slash(6, "bob", link_data))], replies)?
+            assert shared_calls[1].body.contains("Linked your account") && shared_calls[1].body.contains("friggstad")
+
+            let lb_data = r#"{"id":"1","name":"kattis","type":1,"options":[{"name":"leaderboard","type":1,"options":[]}]}"#
+            let lb_calls = play_kattis([("INTERACTION_CREATE", kattis_slash(5, "ada", lb_data))], no_replies())?
+            assert lb_calls.len() == 1
+            assert lb_calls[0].body.contains("Kattis Leaderboard — All-Time")
+            assert lb_calls[0].body.contains("kattis_lb:weekly")
+            assert lb_calls[0].body.contains("https://open.kattis.com/ranklist")
+
+            let click_calls = play_kattis([("INTERACTION_CREATE", kattis_component(5, "kattis_lb:weekly"))], no_replies())?
+            assert click_calls.len() == 1
+            assert click_calls[0].body.contains("\"type\":7") && click_calls[0].body.contains("Kattis Leaderboard — This Week")
+
+            let rank_data = r#"{"id":"1","name":"kattis","type":1,"options":[{"name":"rank","type":1,"options":[]}]}"#
+            let my_rank = play_kattis([("INTERACTION_CREATE", kattis_slash(5, "ada", rank_data))], no_replies())?
+            assert my_rank.len() == 1 && my_rank[0].body.contains("\"flags\":64") && my_rank[0].body.contains("Your **2** linked Kattis accounts")
+            let unlinked_rank = play_kattis([("INTERACTION_CREATE", kattis_slash(7, "carol", rank_data))], no_replies())?
+            assert unlinked_rank.len() == 1 && unlinked_rank[0].body.contains("/kattis link")
+
+            let unlink_self = r#"{"id":"1","name":"kattis","type":1,"options":[{"name":"unlink","type":1,"options":[]}]}"#
+            let modal_calls = play_kattis([("INTERACTION_CREATE", kattis_slash(5, "ada", unlink_self))], no_replies())?
+            assert modal_calls.len() == 1
+            assert modal_calls[0].body.contains("\"type\":9")
+            assert modal_calls[0].body.contains("\"custom_id\":\"kattis_unlink:5\"")
+            assert modal_calls[0].body.contains("\"value\":\"ada-alt\"") && modal_calls[0].body.contains("\"value\":\"friggstad\"")
+
+            let submit_one = play_kattis([("INTERACTION_CREATE", kattis_modal_submit(5, "kattis_unlink:5", ["ada-alt"]))], no_replies())?
+            assert submit_one.len() == 1 && submit_one[0].body.contains("\"flags\":64") && submit_one[0].body.contains("Unlinked `ada-alt`")
+
+            let unlink_other = r#"{"id":"1","name":"kattis","type":1,"resolved":{"users":{"5":{"id":"5","username":"ada","discriminator":"0","global_name":null,"avatar":null}}},"options":[{"name":"unlink","type":1,"options":[{"name":"user","type":6,"value":"5"}]}]}"#
+            let denied = play_kattis([("INTERACTION_CREATE", kattis_slash(6, "bob", unlink_other, "0"))], no_replies())?
+            assert denied.len() == 1 && denied[0].body.contains("Only moderators")
+            let denied_submit = play_kattis([("INTERACTION_CREATE", kattis_modal_submit(6, "kattis_unlink:5", ["friggstad"], "0"))], no_replies())?
+            assert denied_submit.len() == 1 && denied_submit[0].body.contains("Only moderators")
+
+            let mod_modal = play_kattis([("INTERACTION_CREATE", kattis_slash(6, "bob", unlink_other, "32"))], no_replies())?
+            assert mod_modal.len() == 1 && mod_modal[0].body.contains("\"type\":9") && mod_modal[0].body.contains("\"default\":true")
+            let mod_submit = play_kattis([("INTERACTION_CREATE", kattis_modal_submit(6, "kattis_unlink:5", ["friggstad"], "32"))], no_replies())?
+            assert mod_submit.len() == 1 && mod_submit[0].body.contains("Unlinked `friggstad`")
+            assert KattisStore.entries(GUILD, monday)?.len() == 1
+        }
+    }
+}
+
+test "score refresh updates linked profiles and preserves last known score on fetch failures" {
+    let monday = 1_798_437_600i64
+    let map = Map.new<str, Result<KattisProfile, KattisFetchError>>()
+    map.insert("alice", .Ok(KattisProfile { username: "alice", display_name: "Alice New", score_tenths: 1500, global_rank: .Some(400) }))
+    map.insert("bob", .Err(.Unavailable { detail: "timeout" }))
+    let profiles = std.sync.Shared.new_mutex<Map<str, Result<KattisProfile, KattisFetchError>>>(move map)
+    defer std.sync.Shared.release_mutex(move profiles)
+
+    provide { std.sys.SystemFs, sqlite.Native, std.tasks.Tasks.Deterministic, std.Log.Null, FixedWallClock(monday + 7200) } {
+        let database = open_database(":memory:")?
+        defer close_database(move database)
+        provide { SqliteKattis(database), FakeKattisProfiles(profiles) } {
+            KattisStore.link(GUILD, person_id(1), KattisProfile { username: "alice", display_name: "Alice", score_tenths: 1000, global_rank: .Some(500) }, monday - 60)?
+            KattisStore.link(GUILD, person_id(2), KattisProfile { username: "bob", display_name: "Bob", score_tenths: 2000, global_rank: .Some(300) }, monday - 60)?
+
+            let stop = std.tasks.CancelSource.new()
+            defer std.tasks.CancelSource.close(move stop)
+            let updated = refresh_kattis_scores(stop.token(), 0)
+            assert updated == 1
+
+            let entries = KattisStore.entries(GUILD, monday)?
+            assert entries[0].score_tenths == 1500 && entries[0].weekly_gain_tenths == 500 && entries[0].display_name == "Alice New"
+            assert entries[1].score_tenths == 2000 && entries[1].weekly_gain_tenths == 0
+        }
+    }
+}
+
+priv layer SignalGateway(ready: std.sync.Channel<()>): bloodcord.Gateway {
+    fn listen(_handled_events: Vec<str>, _sink: std.sync.Channel<bloodcord.Event>) fails { bloodcord.GatewayError } {
+        let _ = try ready.recv()
+    }
+    fn send_command(_command: bloodcord.GatewayCommand) { () }
+    fn runs_elsewhere(_guild: bloodcord.GuildId) -> bool { false }
+}
+
+priv layer SignalingKattisProfiles(profile: KattisProfile, fetched: std.sync.Channel<()>): KattisProfiles {
+    fn fetch(_username: str) -> KattisProfile fails { KattisFetchError } {
+        let _ = fetched.try_send(())
+        profile.clone()
+    }
+}
+
+test "KattisRefresh refreshes in the background and stops cleanly when the gateway exits" {
+    let monday = 1_798_437_600i64
+    let fetched = std.sync.Channel.new<()>(1)
+    defer std.sync.Channel.release(move fetched)
+    let updated = KattisProfile { username: "alice", display_name: "Alice", score_tenths: 1450, global_rank: .Some(410) }
+
+    provide { std.sys.SystemFs, sqlite.Native, std.tasks.PoolTasks, std.Log.Null, FixedWallClock(monday + 3600) } {
+        let database = open_database(":memory:")?
+        defer close_database(move database)
+        provide { SqliteKattis(database), SignalingKattisProfiles(updated, fetched), SignalGateway(fetched) } {
+            KattisStore.link(GUILD, person_id(1), KattisProfile { username: "alice", display_name: "Alice", score_tenths: 1000, global_rank: .Some(500) }, monday - 60)?
+            let sink = std.sync.Channel.new<bloodcord.Event>(0)
+            defer std.sync.Channel.release(move sink)
+            provide { KattisRefresh(0, KATTIS_REFRESH_INTERVAL_NS, 0) } {
+                bloodcord.Gateway.listen([], sink)?
+            }
+            let entries = KattisStore.entries(GUILD, monday)?
+            assert entries[0].score_tenths == 1450 && entries[0].weekly_gain_tenths == 450
+        }
+    }
+}

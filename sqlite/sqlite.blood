@@ -55,6 +55,10 @@ pub fn Columns.optional_text(x: Columns, column: u64) -> Option<str> fails { Err
     if x.values.get_view(column) is .Some(.Null) { .None } else { .Some(x.text(column)?) }
 }
 
+pub fn Columns.optional_integer(x: Columns, column: u64) -> Option<i64> fails { Error } {
+    if x.values.get_view(column) is .Some(.Null) { .None } else { .Some(x.integer(column)?) }
+}
+
 pub fn mismatch(column: u64, expected: str) -> Error { Error { code: MISMATCH, message: "column ${column + 1} should hold $expected" } }
 
 pub linear struct Database { priv handle: u64, priv statements: Map<str, u64> }

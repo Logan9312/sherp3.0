@@ -37,7 +37,7 @@ priv fn Sherp.answer(x: Sherp, event: bloodcord.MessageCreateEvent) needs { Shar
     x.shared_commands(mut asked)?
 }
 
-pub layer Bot(sherp: Sherp): bloodcord.Handler needs { SharedNeeds, BoardNeeds, Courses, RecentMessages, Downloads } {
+pub layer Bot(sherp: Sherp): bloodcord.Handler needs { SharedNeeds, BoardNeeds, KattisNeeds, Courses, RecentMessages, Downloads } {
     let board_queue: std.sync.Shared<std.sync.Mutex<BoardQueue>> = std.sync.Shared.new_mutex<BoardQueue>(BoardQueue {})
 
     fn commands(mut bot: bloodcord.Commands) fails { bloodcord.ApiError, bloodcord.BadCommand } {

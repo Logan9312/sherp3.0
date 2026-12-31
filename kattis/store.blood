@@ -1,0 +1,200 @@
+namespace sherp
+
+pub const SECONDS_PER_DAY: i64 = 86400
+pub const SECONDS_PER_WEEK: i64 = 7 * SECONDS_PER_DAY
+priv const ALBERTA_UTC_OFFSET_SECS: i64 = -6 * 3600
+priv const EPOCH_WEEK_OFFSET: i64 = 3 * SECONDS_PER_DAY + ALBERTA_UTC_OFFSET_SECS
+
+@derive(Eq, std.Show)
+pub struct KattisEntry {
+    pub user: bloodcord.UserId,
+    pub username: str,
+    pub display_name: str,
+    pub score_tenths: i64,
+    pub weekly_gain_tenths: i64,
+    pub global_rank: Option<i64>,
+}
+
+pub shareable service KattisStore {
+    fn link(guild: bloodcord.GuildId, user: bloodcord.UserId, profile: KattisProfile, now_secs: i64) fails { sqlite.Error };
+    fn unlink(guild: bloodcord.GuildId, user: bloodcord.UserId, usernames: Vec<str>) -> Vec<str> fails { sqlite.Error };
+    fn entries(guild: bloodcord.GuildId, week_start: i64) -> Vec<KattisEntry> fails { sqlite.Error };
+    fn linked_usernames() -> Vec<str> fails { sqlite.Error };
+    fn record_profile(profile: KattisProfile, now_secs: i64) fails { sqlite.Error };
+}
+
+pub fn now_unix_secs() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
+
+pub fn week_start_secs(now_secs: i64) -> i64 {
+    let shifted = now_secs + EPOCH_WEEK_OFFSET
+    let rem = shifted % SECONDS_PER_WEEK
+    let into_week = if rem < 0 { rem + SECONDS_PER_WEEK } else { rem }
+    now_secs - into_week
+}
+
+priv const KATTIS_SCHEMA_SQL: [str; 2] = [
+r#"CREATE TABLE IF NOT EXISTS kattis_links (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    username TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    linked_at INTEGER NOT NULL,
+    PRIMARY KEY (guild_id, user_id, username)
+)"#,
+r#"CREATE TABLE IF NOT EXISTS kattis_snapshots (
+    username TEXT NOT NULL,
+    captured_at INTEGER NOT NULL,
+    score_tenths INTEGER NOT NULL,
+    global_rank INTEGER,
+    PRIMARY KEY (username, captured_at)
+)"#,
+]
+
+pub fn prepare_kattis_database(mut db: sqlite.Database) needs { sqlite.Native } fails { sqlite.Error } {
+    for sql in KATTIS_SCHEMA_SQL { db.run(sql, [])? }
+}
+
+priv struct TextRow { value: str }
+
+impl sqlite.Row for TextRow {
+    fn read(columns: sqlite.Columns) -> TextRow fails { sqlite.Error } {
+        TextRow { value: columns.text(0)? }
+    }
+}
+
+@derive(Copy)
+priv struct SnapshotRow { score_tenths: i64, global_rank: Option<i64> }
+
+impl sqlite.Row for SnapshotRow {
+    fn read(columns: sqlite.Columns) -> SnapshotRow fails { sqlite.Error } {
+        SnapshotRow { score_tenths: columns.integer(0)?, global_rank: columns.optional_integer(1)? }
+    }
+}
+
+impl sqlite.Row for KattisEntry {
+    fn read(columns: sqlite.Columns) -> KattisEntry fails { sqlite.Error } {
+        let score = columns.integer(3)?
+        let baseline = columns.integer(4)?
+        KattisEntry {
+            user: bloodcord.UserId { value: read_id(columns, 0)? },
+            username: columns.text(1)?,
+            display_name: columns.text(2)?,
+            score_tenths: score,
+            weekly_gain_tenths: std.num.max(score - baseline, 0i64),
+            global_rank: columns.optional_integer(5)?,
+        }
+    }
+}
+
+priv const READ_KATTIS_ENTRIES_SQL: str = r#"SELECT
+    l.user_id,
+    l.username,
+    l.display_name,
+    COALESCE(latest.score_tenths, 0),
+    COALESCE(baseline.score_tenths, latest.score_tenths, 0),
+    latest.global_rank
+FROM kattis_links l
+LEFT JOIN kattis_snapshots latest
+    ON latest.username = l.username
+    AND latest.captured_at = (
+        SELECT MAX(s.captured_at) FROM kattis_snapshots s WHERE s.username = l.username
+    )
+LEFT JOIN kattis_snapshots baseline
+    ON baseline.username = l.username
+    AND baseline.captured_at = (
+        SELECT MAX(s.captured_at) FROM kattis_snapshots s
+        WHERE s.username = l.username AND s.captured_at <= MAX(?2, l.linked_at)
+    )
+WHERE l.guild_id = ?1
+ORDER BY l.user_id ASC, l.username ASC"#
+
+priv fn optional_int_value(value: Option<i64>) -> sqlite.Value {
+    match value { .Some(n) => .Integer(n), .None => .Null }
+}
+
+priv fn save_snapshot_if_changed(mut db: sqlite.Database, profile: KattisProfile, now_secs: i64) needs { sqlite.Native } fails { sqlite.Error } {
+    let latest = db.query<SnapshotRow>(
+        "SELECT score_tenths, global_rank FROM kattis_snapshots WHERE username = ?1 ORDER BY captured_at DESC LIMIT 1",
+        [.Text(profile.username.clone())],
+    )?
+    if latest.get_view(0) is .Some(prev) && prev.score_tenths == profile.score_tenths && prev.global_rank == profile.global_rank {
+        return
+    }
+    db.run(
+        "INSERT OR REPLACE INTO kattis_snapshots (username, captured_at, score_tenths, global_rank) VALUES (?1, ?2, ?3, ?4)",
+        [.Text(profile.username.clone()), .Integer(now_secs), .Integer(profile.score_tenths), optional_int_value(profile.global_rank)],
+    )?
+}
+
+pub layer SqliteKattis(shared: std.sync.Shared<std.sync.Mutex<sqlite.Database>>): KattisStore needs { sqlite.Native } {
+    fn link(guild: bloodcord.GuildId, user: bloodcord.UserId, profile: KattisProfile, now_secs: i64) fails { sqlite.Error } {
+        std.sync.Shared.with_mutex(shared) { mut db =>
+            db.transaction { mut tx =>
+                tx.run(
+                    "INSERT INTO kattis_links (guild_id, user_id, username, display_name, linked_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (guild_id, user_id, username) DO UPDATE SET display_name = excluded.display_name",
+                    [id_value(guild.value), id_value(user.value), .Text(profile.username.clone()), .Text(profile.display_name.clone()), .Integer(now_secs)],
+                )?
+                save_snapshot_if_changed(mut tx, profile, now_secs)?
+            }?
+        }
+    }
+
+    fn unlink(guild: bloodcord.GuildId, user: bloodcord.UserId, usernames: Vec<str>) -> Vec<str> fails { sqlite.Error } {
+        std.sync.Shared.with_mutex(shared) { mut db =>
+            let removed: Vec<str> = []
+            db.transaction { mut tx =>
+                for handle in usernames {
+                    let existing = tx.query<TextRow>(
+                        "SELECT username FROM kattis_links WHERE guild_id = ?1 AND user_id = ?2 AND username = ?3",
+                        [id_value(guild.value), id_value(user.value), .Text(handle.clone())],
+                    )?
+                    if !existing.is_empty() {
+                        removed.push(handle.clone())
+                        tx.run(
+                            "DELETE FROM kattis_links WHERE guild_id = ?1 AND user_id = ?2 AND username = ?3",
+                            [id_value(guild.value), id_value(user.value), .Text(handle.clone())],
+                        )?
+                    }
+                }
+            }?
+            removed
+        }
+    }
+
+    fn entries(guild: bloodcord.GuildId, week_start: i64) -> Vec<KattisEntry> fails { sqlite.Error } {
+        std.sync.Shared.with_mutex(shared) { mut db =>
+            db.query<KattisEntry>(READ_KATTIS_ENTRIES_SQL, [id_value(guild.value), .Integer(week_start)])?
+        }
+    }
+
+    fn linked_usernames() -> Vec<str> fails { sqlite.Error } {
+        std.sync.Shared.with_mutex(shared) { mut db =>
+            let rows = db.query<TextRow>("SELECT DISTINCT username FROM kattis_links ORDER BY username ASC", [])?
+            [row.value.clone() for row in rows]
+        }
+    }
+
+    fn record_profile(profile: KattisProfile, now_secs: i64) fails { sqlite.Error } {
+        std.sync.Shared.with_mutex(shared) { mut db =>
+            db.transaction { mut tx =>
+                tx.run(
+                    "UPDATE kattis_links SET display_name = ?2 WHERE username = ?1",
+                    [.Text(profile.username.clone()), .Text(profile.display_name.clone())],
+                )?
+                save_snapshot_if_changed(mut tx, profile, now_secs)?
+            }?
+        }
+    }
+}
+
+priv fn db_unavailable() -> sqlite.Error { sqlite.Error { code: 1, message: "database unavailable" } }
+
+pub layer NoKattisStore: KattisStore {
+    fn link(_guild: bloodcord.GuildId, _user: bloodcord.UserId, _profile: KattisProfile, _now_secs: i64) fails { sqlite.Error } {
+        fail db_unavailable()
+    }
+    fn unlink(_guild: bloodcord.GuildId, _user: bloodcord.UserId, _usernames: Vec<str>) -> Vec<str> fails { sqlite.Error } { fail db_unavailable() }
+    fn entries(_guild: bloodcord.GuildId, _week_start: i64) -> Vec<KattisEntry> fails { sqlite.Error } { fail db_unavailable() }
+    fn linked_usernames() -> Vec<str> fails { sqlite.Error } { [] }
+    fn record_profile(_profile: KattisProfile, _now_secs: i64) fails { sqlite.Error } { fail db_unavailable() }
+}

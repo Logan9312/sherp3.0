@@ -7,7 +7,7 @@ View [Sherp's public Railway project](https://railway.com/project/c739b9d3-448c-
 ## Features
 
 - `/course desc` and `/course prereq` look up UAlberta course descriptions and prerequisites. GitHub Actions updates the data weekly from [steventango/synapse](https://github.com/steventango/synapse/blob/master/data/ualberta.ca.json). Credit: @aarctan, @nathandrapeza, @steventango.
-- `/kattis` picks random Kattis problems by difficulty or category and links the ranklist, contests, and book sheet. Credit: @GurveerSohal.
+- `/kattis` picks random Kattis problems by difficulty or category, links accounts to a server leaderboard (all-time and weekly) with `/kattis link`, `/kattis unlink`, `/kattis leaderboard`, and `/kattis rank`, and links contests and the book sheet. Credit: @GurveerSohal.
 - Starboard and wall of shame repost messages that pass reaction thresholds and update the [leaderboards](#leaderboards). Credit: @ArtDynasty13.
 - `/snipe` and `?snipe` show messages and attachments deleted within the last 10 seconds.
 - Static shortcuts from `data/commands.json` and random copypastas from `data/copypasta.json` work with `?` or `/`. `/ping` shows how fast Sherp is and what it uses. Misc commands include `/8ball`, `/ship`, `/sherpmail`, and server photo commands. Slash commands credit: @DhanrajHira.
